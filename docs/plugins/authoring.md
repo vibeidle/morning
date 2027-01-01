@@ -18,7 +18,7 @@ morning decodes `plugin.json` strictly (`RejectUnknownMembers` / `additionalProp
 
 | Field | Required | Type / Format | Notes |
 | --- | --- | --- | --- |
-| `name` | Yes | Lowercase package name (`1..64` chars) | Single-segment identifier (`^[a-z][a-z0-9_-]{0,63}$`); cannot use reserved namespaces (`channel`, `catalog`, `jobs`, `settings`, `plugin-settings`, host tool namespaces, or built-in domains). For community plugins, prefer `<author>-<name>` (for example `acme-weather`) to minimize name collisions—cross-source installs with an already-installed name are blocked with `409 plugin.source_conflict`. |
+| `name` | Yes | Lowercase package name (`1..64` chars) | Single-segment identifier (`^[a-z][a-z0-9_-]{0,63}$`); cannot use reserved namespaces (`channel`, `catalog`, `jobs`, `settings`, `plugin-settings`, `notify`, host tool namespaces, or built-in domains). For community plugins, prefer `<author>-<name>` (for example `acme-weather`) to minimize name collisions—cross-source installs with an already-installed name are blocked with `409 plugin.source_conflict`. |
 | `description` | Yes | Non-empty UTF-8 string | Default (English) description shown in management lists, previews, and search documents. |
 | `descriptions` | No | `Record<string, string>` (max 32 locales, `1..2048` chars each, no NUL bytes) | Optional localized descriptions keyed by BCP 47 locale tag (for example `{"zh-Hans": "..."}`). **Because `plugin.json` rejects unknown fields, plugins using top-level `titles` or `descriptions` must raise `engines.morning` to at least `>=0.0.4`** so older morning hosts show a clear upgrade message instead of a schema error. |
 | `version` | Local: No<br>Remote / `pack`: Yes | SemVer (`MAJOR.MINOR.PATCH[-pre][+build]`) | Optional for local directories under `$MORNING_HOME/plugins/` and `dev` mounts; non-empty values must be valid SemVer. Required when resolving remote sources or running `morning plugin pack`. |
@@ -33,7 +33,7 @@ morning decodes `plugin.json` strictly (`RejectUnknownMembers` / `additionalProp
 | `engines` | No | `{ "morning": ">=MAJOR.MINOR.PATCH" }` | Minimum compatible morning release version. Checked before strict schema validation so newer manifest fields produce actionable upgrade guidance on older hosts. |
 | `visibility` | No | `"admin"` \| `"all"` | Controls non-admin access (`"all"` includes all authenticated principals with channel or `libraryRead` access, excluding anonymous callers and instance links; see derivation rules below). |
 | `docs` | No | `string[]` | Package-relative UTF-8 doc files. Root `README.md`, `CHANGELOG.md`, and up to 8 localized `README.<locale>.md` files (with ISO-639-1 primary language subtags) are automatically recognized even when omitted from `docs`. |
-| `permissions` | No | `string[]` (default `[]`) | Atomic permissions from the 11-item table below (no duplicates). |
+| `permissions` | No | `string[]` (default `[]`) | Atomic permissions from the 12-item table below (no duplicates). |
 | `config` | No | JSON object | Default configuration values; validated against `configSchema` (ignoring top-level `required`). |
 | `configSchema` | No | JSON Schema object | Drives the admin configuration form. Supports top-level `"writeOnly": true` secrets and semantic pickers (`"format": "morning-table"` / `"morning-channel"`). |
 | `tools` / `skills` / `hooks` / `automation` / `templates` / `ui` | At least one | Contribution objects/arrays | Every plugin must declare at least one contribution. |
@@ -52,7 +52,7 @@ Bundle size limit: `32 MiB` total across `plugin.json` and all non-ignored packa
 
 ## 2. Permissions, Visibility, and Risk Level
 
-### Atomic Permissions (11 Items)
+### Atomic Permissions (12 Items)
 
 All plugin backend execution (`tools`, `ui.server`, `hooks`, and `automation.rules`) enters through a unified permission guard. Permission denials return a structured `Deny` error so JavaScript callers can `try`/`catch` and Agents can recover without crashing the run.
 
@@ -66,6 +66,7 @@ All plugin backend execution (`tools`, `ui.server`, `hooks`, and `automation.rul
 | `people.write` | Write `identity.*`, `person.*` | `people.read` | Requires admin principal. |
 | `events.read` | `morning.events.list(...)` and non-message `event`-triggered rules | — | Channel-scoped events also require `channels.read`. |
 | `events.write` | `morning.events.emit(name, data)` | `events.read` | Emits `plugin.<pkg>.<name>` only. |
+| `notify` | `morning.notify.send(input)` | — | Rate-limited (10/min), 5m dedup under `custom:<pkg>:` namespace, forbidden inside hooks. |
 | `net` | `morning.http.fetch(url, options?)` | — | Available only inside plugin code, never in ad-hoc `execute` scripts. |
 | `llm` | `morning.llm.generate`, `morning.agent.run`, `bot.ask`, `analyze.*`, plugin `kind: "agent"` rules | — | Admin only (`analyze.*` also requires `channels.read`, and `library.write` when writing tables). |
 | `exec` | `morning.exec.{start,wait,kill,list,startService,stopService,listServices}` | — | Admin only; capability approval pins the full package `execBundleDigest`. |

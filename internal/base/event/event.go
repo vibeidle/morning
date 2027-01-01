@@ -87,6 +87,12 @@ const (
 	EventsGap = "morning.events.gap"
 	// WebhookTest is the synchronous diagnostic event sent by webhook test and probe endpoints; only morning publishes it.
 	WebhookTest = "webhook.test"
+	// SystemNotification delivers webhook-routed notification events when webhook notifications are enabled; only morning publishes it.
+	SystemNotification = "system.notification"
+	// SystemNotificationDesktop delivers native desktop notification events to desktop subscribers; only morning publishes it.
+	SystemNotificationDesktop = "system.notification_desktop"
+	// SystemNotificationHealth notifies admin UI clients that active operational health states changed; only morning publishes it.
+	SystemNotificationHealth = "system.notification_health"
 )
 
 var reservedSystemEvents = [...]string{
@@ -110,6 +116,9 @@ var reservedSystemEvents = [...]string{
 	ViewKVChanged,
 	EventOutcomeUpdated,
 	WebhookTest,
+	SystemNotification,
+	SystemNotificationDesktop,
+	SystemNotificationHealth,
 }
 
 // ReservedSystemEvents returns a fresh slice of well-known system-owned event types that Channels and links must not emit.

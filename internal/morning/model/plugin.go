@@ -20,7 +20,7 @@ import (
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-// Atomic plugin permissions (11 items).
+// Atomic plugin permissions (12 items).
 const (
 	PluginPermLibraryRead   = "library.read"
 	PluginPermLibraryWrite  = "library.write"
@@ -30,12 +30,13 @@ const (
 	PluginPermPeopleWrite   = "people.write"
 	PluginPermEventsRead    = "events.read"
 	PluginPermEventsWrite   = "events.write"
+	PluginPermNotify        = "notify"
 	PluginPermNet           = "net"
 	PluginPermLLM           = "llm"
 	PluginPermExec          = "exec"
 )
 
-// AllPluginPermissions lists the 11 canonical atomic permissions in deterministic order.
+// AllPluginPermissions lists the 12 canonical atomic permissions in deterministic order.
 var AllPluginPermissions = []string{
 	PluginPermLibraryRead,
 	PluginPermLibraryWrite,
@@ -45,12 +46,13 @@ var AllPluginPermissions = []string{
 	PluginPermPeopleWrite,
 	PluginPermEventsRead,
 	PluginPermEventsWrite,
+	PluginPermNotify,
 	PluginPermNet,
 	PluginPermLLM,
 	PluginPermExec,
 }
 
-// ValidPluginPermission reports whether perm is one of the 11 canonical plugin permissions.
+// ValidPluginPermission reports whether perm is one of the 12 canonical plugin permissions.
 func ValidPluginPermission(perm string) bool {
 	return slices.Contains(AllPluginPermissions, perm)
 }

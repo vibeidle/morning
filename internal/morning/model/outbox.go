@@ -845,6 +845,9 @@ type OutboxFinished struct {
 	// AuthorKind is the author kind.
 	AuthorKind string `json:"authorKind"`
 
+	// AuthorID identifies the author.
+	AuthorID string `json:"authorID,omitempty"`
+
 	// RunID identifies the source Run; it is omitted when there is no source.
 	RunID string `json:"runID,omitempty"`
 

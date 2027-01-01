@@ -25,6 +25,11 @@ const (
 
 var viewPostEventPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,64}$`)
 
+// PluginCallerPackage returns the active plugin package name for the current execution context, or empty.
+func (s *Service) PluginCallerPackage(ctx context.Context) string {
+	return pluginCallerPackage(ctx)
+}
+
 func pluginCallerPackage(ctx context.Context) string {
 	if scope, ok := ctx.Value(execKey{}).(execScope); ok && scope.name != "" {
 		return scope.name

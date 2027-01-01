@@ -62,6 +62,14 @@ type EventsResolver interface {
 	ResolveEvents(context.Context, string, jsontext.Value) (runtime.Operation, error)
 }
 
+type NotificationSender interface {
+	SendCustom(context.Context, string, model.NotificationSendInput) (model.NotificationSendResult, error)
+}
+
+type PluginCallerResolver interface {
+	PluginCallerPackage(context.Context) string
+}
+
 type RunStarter interface {
 	StartRun(context.Context, jsontext.Value) (jsontext.Value, error)
 }
@@ -78,6 +86,7 @@ type Service struct {
 	httpFetch HTTPFetchResolver
 	kv        KVResolver
 	events    EventsResolver
+	notifier  NotificationSender
 	runs      RunStarter
 	tables    tableReader
 	hooks     func(bool) agent.Hooks
@@ -97,11 +106,15 @@ func (s *Service) SetKVResolver(resolver KVResolver) { s.kv = resolver }
 
 func (s *Service) SetEventsResolver(resolver EventsResolver) { s.events = resolver }
 
+func (s *Service) SetNotifier(notifier NotificationSender) { s.notifier = notifier }
+
 func (s *Service) SetTables(tables tableReader) { s.tables = tables }
 
 func (s *Service) SetRunStarter(starter RunStarter) { s.runs = starter }
 
 type installedRunKey struct{}
+
+type runOwnedRunKey struct{}
 
 type ephemeralExecuteKey struct{}
 
@@ -206,6 +219,9 @@ func (s *Service) Run(ctx context.Context, req runtime.Request) (runtime.Result,
 	if req.Installed {
 		ctx = context.WithValue(ctx, installedRunKey{}, true)
 	}
+	if req.RunOwned {
+		ctx = context.WithValue(ctx, runOwnedRunKey{}, true)
+	}
 	ctx = context.WithValue(ctx, ephemeralExecuteKey{}, !req.Installed && !req.RunOwned)
 	if req.Installed || req.RunOwned {
 		ctx = context.WithValue(ctx, conversationsKey{}, new(sync.Map))
@@ -264,6 +280,9 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 		}
 		if name == "exec.start" || name == "exec.kill" || name == "exec.startService" || name == "exec.stopService" {
 			return runtime.Operation{}, errors.ErrPermissionDenied.New("Agent hooks cannot start or kill subprocesses")
+		}
+		if name == "notify.send" {
+			return runtime.Operation{}, agenttool.Deny("Hooks cannot call morning.notify.send")
 		}
 	}
 	if checker, ok := s.catalog.(interface {
@@ -379,6 +398,55 @@ func (s *Service) Resolve(ctx context.Context, name string, args jsontext.Value)
 			return op, errors.ErrPermissionDenied.New("events operations require an installed plugin function or hook")
 		}
 		return resolver.ResolveEvents(ctx, name, args)
+	case "notify.send":
+		if runtime.InHook(ctx) {
+			return op, agenttool.Deny("Hooks cannot call morning.notify.send")
+		}
+		if s.notifier == nil {
+			return op, errors.ErrUnavailable.New("Notification service is unavailable")
+		}
+		var callerPkg string
+		if resolver, ok := s.exec.(PluginCallerResolver); ok {
+			callerPkg = resolver.PluginCallerPackage(ctx)
+		}
+		var callerID string
+		if callerPkg != "" {
+			if checker, ok := s.catalog.(interface {
+				CheckCall(context.Context, string, bool) error
+			}); ok {
+				if err := checker.CheckCall(ctx, "notify.send", false); err != nil {
+					return op, err
+				}
+			}
+			callerID = "plugin." + callerPkg
+		} else {
+			runOwned, _ := ctx.Value(runOwnedRunKey{}).(bool)
+			if isEphemeralExecute(ctx) || !runOwned || a.AutomationID == "" || !auth.FromContext(ctx).IsAdmin() {
+				return op, agenttool.Deny("morning.notify.send requires a plugin with notify permission or an admin automation script")
+			}
+			if checker, ok := s.catalog.(interface {
+				CheckCall(context.Context, string, bool) error
+			}); ok {
+				if err := checker.CheckCall(ctx, "notify.send", false); err != nil {
+					return op, err
+				}
+			}
+			callerID = "automation." + string(a.AutomationID)
+		}
+		var in model.NotificationSendInput
+		if err := json.Unmarshal(args, &in, json.RejectUnknownMembers(true)); err != nil {
+			return op, agenttool.Correctable(errors.ErrInvalidArgument.New("Invalid notify.send arguments"))
+		}
+		return runtime.Operation{
+			ReadOnly: false,
+			Invoke: func(ctx context.Context, _ *runtime.State, _ string) (jsontext.Value, error) {
+				res, err := s.notifier.SendCustom(ctx, callerID, in)
+				if err != nil {
+					return nil, err
+				}
+				return json.Marshal(res)
+			},
+		}, nil
 	case "schema.validate", "text.fold":
 		return s.dataOperation(name, args)
 	case "text.markdownLinks":

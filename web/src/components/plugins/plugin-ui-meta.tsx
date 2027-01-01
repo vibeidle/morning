@@ -1,4 +1,5 @@
 import {
+  Bell,
   BookOpen,
   FilePenLine,
   Globe,
@@ -136,6 +137,8 @@ export function permissionMeta(key: string): {
       return { label: pt("PermEventsRead"), desc: pt("PermEventsReadDesc"), Icon: History, elevated: false };
     case "events.write":
       return { label: pt("PermEventsWrite"), desc: pt("PermEventsWriteDesc"), Icon: Radio, elevated: false };
+    case "notify":
+      return { label: pt("PermNotify"), desc: pt("PermNotifyDesc"), Icon: Bell, elevated: false };
     case "net":
       return { label: pt("PermNet"), desc: pt("PermNetDesc"), Icon: Globe, elevated: false };
     case "llm":

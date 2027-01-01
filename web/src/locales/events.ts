@@ -191,6 +191,9 @@ export const eventsEnglish = {
     "plugin.changed": "Plugin changed",
     "plugin.config_changed": "Plugin config",
     "plugin.view_event": "Plugin view event",
+    "system.notification": "System notification",
+    "system.notification_desktop": "Desktop notification",
+    "system.notification_health": "System health update",
     "webhook.test": "Test event",
   } as Readonly<Record<string, string>>,
 };
@@ -386,6 +389,9 @@ export const eventsChinese: typeof eventsEnglish = {
     "plugin.changed": "插件更新",
     "plugin.config_changed": "插件配置",
     "plugin.view_event": "插件视图事件",
+    "system.notification": "系统通知",
+    "system.notification_desktop": "桌面通知",
+    "system.notification_health": "运维健康更新",
     "webhook.test": "测试事件",
   },
 };

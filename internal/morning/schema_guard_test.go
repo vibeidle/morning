@@ -1877,13 +1877,14 @@ func TestUpgradeV7ToV8RebuildsSearchFragmentsWithBackupAndDowngradeGuard(t *test
 	}
 
 	entries, err := os.ReadDir(filepath.Join(home, "backups"))
-	if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "schema-v7-to-v8-") {
-		t.Fatalf("expected 1 schema-v7-to-v8-* backup, got entries=%v err=%v", entries, err)
+	wantPrefix := fmt.Sprintf("schema-v7-to-v%d-", schema.CurrentVersion)
+	if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), wantPrefix) {
+		t.Fatalf("expected 1 %s* backup, got entries=%v err=%v", wantPrefix, entries, err)
 	}
 	for _, name := range []string{"morning.db", "workflow.db"} {
 		st, err := schema.InspectSQLite(t.Context(), schema.SQLiteTarget{Name: name, Path: filepath.Join(home, "db", name)})
-		if err != nil || st.Version != 8 {
-			t.Fatalf("upgraded %s state = %+v err=%v, want version 8", name, st, err)
+		if err != nil || st.Version != schema.CurrentVersion {
+			t.Fatalf("upgraded %s state = %+v err=%v, want version %d", name, st, err, schema.CurrentVersion)
 		}
 	}
 	gotAnalyzer, afterRev, afterFragID := querySearchState()

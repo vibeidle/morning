@@ -87,6 +87,10 @@ export function setDesktopTheme(mode: "system" | "light" | "dark"): Promise<unkn
   return nativeBridge()?.call?.("WebBridge.SetTheme", mode);
 }
 
+export function testDesktopNotification(title: string, body: string, silent: boolean): Promise<unknown> | undefined {
+  return nativeBridge()?.call?.("WebBridge.TestNotification", title, body, silent);
+}
+
 export type DesktopUpdateStatus =
   | "idle"
   | "checking"

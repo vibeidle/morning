@@ -187,6 +187,8 @@ func TestWebhookAndAutomationExclusions(t *testing.T) {
 		{Type: EventOutcomeUpdated},
 		{Type: EventsGap},
 		{Type: PluginViewEvent},
+		{Type: SystemNotificationDesktop},
+		{Type: SystemNotificationHealth},
 		{Type: ViewKVChanged},
 		{Type: ChatApprovalUpdated},
 		{Type: ChatSessionUpdated},
@@ -220,6 +222,7 @@ func TestWebhookAndAutomationExclusions(t *testing.T) {
 		{Type: PendingActionUpdated},
 		{Type: BotUpdated},
 		{Type: PluginChanged},
+		{Type: SystemNotification},
 		{Type: DirectoryUpdated},
 		{ChannelID: "ch_1", Type: ChannelStatus},
 		{ChannelID: "ch_1", Type: ChannelOffline},
@@ -236,7 +239,7 @@ func TestWebhookAndAutomationExclusions(t *testing.T) {
 		"chat.x", "view.x", "event.x", "morning.x", "webhook.x",
 		"message.created", "message.updated", "run.finished", "automation.x",
 		"outbox.drafted", "outbox.updated", "pending_action.updated", ChannelStatus,
-		BotUpdated, "bot.x", PluginChanged, "plugin.x", "system.x", DirectoryUpdated, "directory.x",
+		BotUpdated, "bot.x", PluginChanged, "plugin.x", "system.x", SystemNotification, SystemNotificationDesktop, SystemNotificationHealth, DirectoryUpdated, "directory.x",
 		"contact.updated", "group.updated", "session.updated", "submessage.updated",
 	}
 	for _, name := range autoExcluded {

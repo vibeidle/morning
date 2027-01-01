@@ -27,6 +27,7 @@ import { errorsChinese, errorsEnglish } from "./errors";
 import { eventsChinese, eventsEnglish } from "./events";
 import { filesChinese, filesEnglish } from "./files";
 import { messageChinese, messageEnglish } from "./message";
+import { notificationsChinese, notificationsEnglish } from "./notifications";
 import { operationsControlsChinese, operationsControlsEnglish } from "./operations-controls";
 import { outboxChinese, outboxEnglish } from "./outbox";
 import { runsChinese, runsEnglish } from "./runs";
@@ -47,7 +48,7 @@ type CatalogUsage = {
   types: Set<ts.Type>;
 };
 
-const lookupFunctionNames = new Set(["wt", "shellText", "tableText", "pt", "fieldTerm", "tableFieldTerm"]);
+const lookupFunctionNames = new Set(["wt", "shellText", "tableText", "pt", "nt", "fieldTerm", "tableFieldTerm"]);
 const nonCatalogLocaleFiles = new Set(["errors.ts", "format-message.ts", "locale-state.ts", "localized-error.ts"]);
 
 function isProductionSource(srcDir: string, filePath: string): boolean {
@@ -298,6 +299,7 @@ const catalogs = [
   ["events", eventsEnglish, eventsChinese],
   ["files", filesEnglish, filesChinese],
   ["message", messageEnglish, messageChinese],
+  ["notifications", notificationsEnglish, notificationsChinese],
   ["operations controls", operationsControlsEnglish, operationsControlsChinese],
   ["outbox", outboxEnglish, outboxChinese],
   ["runs", runsEnglish, runsChinese],

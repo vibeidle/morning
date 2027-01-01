@@ -32,6 +32,12 @@ type Events interface {
 	Publish(context.Context, event.Event) (event.PublishResult, error)
 }
 
+// DropObserver receives lifecycle callbacks after webhook drop windows are recorded or acknowledged.
+type DropObserver interface {
+	OnWebhookDropRecorded(context.Context, base.WebhookID)
+	OnWebhookDropAcked(context.Context, base.WebhookID)
+}
+
 var (
 	// targetQueueMaxItems bounds queued deliveries per webhook target before dropping.
 	// 1024 absorbs unpaced 3x200 (600) event bursts without drops on healthy targets while bounding slow targets.
@@ -76,9 +82,40 @@ type Service struct {
 	labelSnapshot  atomic.Pointer[map[string]map[string]struct{}]
 	labelLookupFn  model.SessionLabelLookup
 	sessionTargets *model.SessionTargets
+	dropObserver   atomic.Pointer[DropObserver]
 
 	// loadEnabledOverride is a package-private test hook for injecting post-commit reload failures.
 	loadEnabledOverride func(context.Context) ([]model.Webhook, error)
+}
+
+// SetDropObserver registers an optional observer notified after drop windows are persisted or acknowledged.
+func (s *Service) SetDropObserver(obs DropObserver) {
+	if s == nil {
+		return
+	}
+	if obs == nil {
+		s.dropObserver.Store(nil)
+		return
+	}
+	s.dropObserver.Store(&obs)
+}
+
+func (s *Service) notifyDropRecorded(ctx context.Context, id base.WebhookID) {
+	if s == nil {
+		return
+	}
+	if ptr := s.dropObserver.Load(); ptr != nil && *ptr != nil {
+		(*ptr).OnWebhookDropRecorded(ctx, id)
+	}
+}
+
+func (s *Service) notifyDropAcked(ctx context.Context, id base.WebhookID) {
+	if s == nil {
+		return
+	}
+	if ptr := s.dropObserver.Load(); ptr != nil && *ptr != nil {
+		(*ptr).OnWebhookDropAcked(ctx, id)
+	}
 }
 
 // New injects domain dependencies; Start subscribes once before connections are accepted.
@@ -195,7 +232,12 @@ func (s *Service) AckDrops(ctx context.Context, id base.WebhookID, until time.Ti
 	if _, err := s.store.Webhook(ctx, id); err != nil {
 		return 0, err
 	}
-	return s.store.AckWebhookDrops(ctx, id, until)
+	acked, err := s.store.AckWebhookDrops(ctx, id, until)
+	if err != nil {
+		return 0, err
+	}
+	s.notifyDropAcked(ctx, id)
+	return acked, nil
 }
 
 type atomicLockHeldKey struct{}

@@ -44,6 +44,7 @@ import (
 	linkservice "github.com/vibeidle/morning/internal/morning/service/link"
 	mcpservice "github.com/vibeidle/morning/internal/morning/service/mcp"
 	"github.com/vibeidle/morning/internal/morning/service/network"
+	notifyservice "github.com/vibeidle/morning/internal/morning/service/notify"
 	"github.com/vibeidle/morning/internal/morning/service/outbox"
 	pendingactionservice "github.com/vibeidle/morning/internal/morning/service/pendingaction"
 	"github.com/vibeidle/morning/internal/morning/service/pipeline"
@@ -89,6 +90,7 @@ type Service struct {
 	outbox           *outbox.Service
 	pendingActions   *pendingactionservice.Service
 	attention        *attentionservice.Service
+	notify           *notifyservice.Service
 	keys             *apikey.Service
 	files            *fileservice.Service
 	settings         *setting.SettingService
@@ -386,6 +388,10 @@ func (s *Service) initCoreServices(ctx context.Context, cfg *conf.Config, logs *
 		return err
 	}
 	s.events.SetAdmission(a.store, channelservice.MessageValue)
+	s.notify = notifyservice.New(a.store, s.events, notifyservice.Options{DesktopSupported: desktopMode})
+	if err := s.notify.Subscribe(); err != nil {
+		return err
+	}
 	a.entities = entityservice.New(a.store)
 	if err := a.entities.InitializeLabels(ctx); err != nil {
 		return err
@@ -396,6 +402,7 @@ func (s *Service) initCoreServices(ctx context.Context, cfg *conf.Config, logs *
 		return err
 	}
 	s.channels.SetSessionTargets(sessionTargets)
+	s.notify.SetChannels(s.channels)
 	a.entities.SetChannelReader(s.channels)
 	if err := s.channels.Start(ctx); err != nil {
 		return err
@@ -424,6 +431,7 @@ func (s *Service) initCoreServices(ctx context.Context, cfg *conf.Config, logs *
 	}
 	s.outbox = outbox.New(a.store, s.channels, a.callTimeout, s.events)
 	s.outbox.SetAccounts(a.accounts)
+	s.notify.SetOutbox(s.outbox)
 	if err := s.outbox.Initialize(ctx); err != nil {
 		return err
 	}
@@ -447,7 +455,9 @@ func (s *Service) initToolingAndExtensions(ctx context.Context, cfg conf.Config,
 	s.pipeline = pipeline.New(a.store, s.events)
 	s.pipeline.SetLabelLookup(a.entities.Labels().Lookup())
 	s.pipeline.SetSessionTargets(a.sessionTargets)
+	s.pipeline.SetDropObserver(s.notify)
 	s.chat = chatservice.New(a.store, s.settings, a.accounts, a.ai, s.channels, a.modelClient, a.registry, s.agents, s.events)
+	s.notify.SetDeferredReader(s.chat)
 	s.attention = attentionservice.New(a.store, a.accounts, s.outbox, s.chat)
 	s.mcp = mcpservice.New(a.store, mcpservice.Options{Version: version.Current()})
 	for _, entries := range [][]tool.Entry{
@@ -517,6 +527,7 @@ func (s *Service) initToolingAndExtensions(ctx context.Context, cfg conf.Config,
 	}
 	s.scripts = scriptservice.New(a.catalog, a.ai, a.modelClient, s.agents, a.scriptStore)
 	s.scripts.SetTables(a.library)
+	s.scripts.SetNotifier(s.notify)
 	a.receipts.Set(s.scripts)
 	if err := a.registry.Register(s.scripts.Entries()...); err != nil {
 		return err
@@ -582,6 +593,7 @@ func (s *Service) initTransportAndStart(ctx context.Context, cfg conf.Config, lo
 		Outbox:         s.outbox,
 		PendingActions: s.pendingActions,
 		Attention:      s.attention,
+		Notifications:  s.notify,
 		Events:         s.events,
 		EventsHub:      NewEventsHubService(a.store, s.events, s.tasks, s.pipeline, s.channels),
 		Files:          s.files,
@@ -687,6 +699,9 @@ func (s *Service) initTransportAndStart(ctx context.Context, cfg conf.Config, lo
 			return err
 		}
 	}
+	if err := s.notify.Start(logs.Service.WithContext(ctx)); err != nil {
+		return err
+	}
 	s.channels.StartOfflineMonitoring(logs.Service.WithContext(ctx))
 	s.files.Start(logs.Service.WithContext(ctx))
 	s.keys.Start(logs.Service.WithContext(ctx))
@@ -763,6 +778,9 @@ func (s *Service) Close() error {
 		}
 		if s.pipeline != nil {
 			s.pipeline.Close()
+		}
+		if s.notify != nil {
+			s.closeErr = stderrors.Join(s.closeErr, s.notify.Close())
 		}
 		if s.tasks != nil {
 			s.tasks.Close()

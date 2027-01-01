@@ -620,7 +620,7 @@ func validPath(p string) bool {
 
 // manifestSchema is the package manifest shape the installer validates.
 func manifestSchema() string {
-	permEnum := `["library.read","library.write","channels.read","channels.write","people.read","people.write","events.read","events.write","net","llm","exec"]`
+	permEnum := `["library.read","library.write","channels.read","channels.write","people.read","people.write","events.read","events.write","notify","net","llm","exec"]`
 	toolSchema := `{"type":"object","required":["script","inputSchema"],"additionalProperties":false,"properties":{"description":{"type":"string"},"script":{"type":"string","description":"Relative JS/TS file exporting a default function"},"inputSchema":{"type":["object","boolean"]},"outputSchema":{"type":["object","boolean"]},"readOnly":{"type":"boolean"},"agentVisible":{"type":"boolean"},"coalesce":{"enum":["latest","none"]},"parameters":{"type":"object","additionalProperties":{"enum":["file","table","outputDir"]}},"chatEntry":{"type":"string","minLength":1},"outputKind":{"enum":["value","run","report","table"]},"partialStatus":{"type":"boolean"},"recoverWriteReceipt":{"type":"boolean"},"redactInput":{"type":"boolean"}}}`
 	hookEntry := `{"type":"object","required":["script"],"additionalProperties":false,"properties":{"script":{"type":"string"},"order":{"type":"integer"},"timeoutMs":{"type":"integer","minimum":1,"default":1000}`
 	beforeHookEntry := `{"type":"object","required":["script","onError"],"additionalProperties":false,"properties":{"script":{"type":"string"},"order":{"type":"integer"},"timeoutMs":{"type":"integer","minimum":1,"default":1000}`

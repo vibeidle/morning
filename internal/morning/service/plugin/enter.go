@@ -350,6 +350,8 @@ func checkPluginOperationPermission(ctx context.Context, scope *activePluginScop
 		return requirePluginPerm(scope, op, model.PluginPermEventsRead)
 	case "events.emit":
 		return requirePluginPerm(scope, op, model.PluginPermEventsWrite)
+	case "notify.send":
+		return requirePluginPerm(scope, op, model.PluginPermNotify)
 	case "llm.generate", "agent.run", "bot.ask":
 		if p := auth.FromContext(ctx); p != nil && !p.IsAdmin() {
 			return agenttool.Deny(fmt.Sprintf("Operation %q requires administrator privileges", op))

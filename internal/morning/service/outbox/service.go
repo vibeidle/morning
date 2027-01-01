@@ -608,7 +608,7 @@ func (s *Service) publishFinished(ctx context.Context, task model.Outbox) {
 	if !model.IsTerminalOutboxStatus(task.Status) {
 		return
 	}
-	payload := model.OutboxFinished{OutboxID: task.ID, Status: task.Status, AuthorKind: task.AuthorKind, RunID: task.RunID, AutomationID: task.AutomationID, BotID: task.BotID, SessionRef: s.sessionRef(ctx, task)}
+	payload := model.OutboxFinished{OutboxID: task.ID, Status: task.Status, AuthorKind: task.AuthorKind, AuthorID: task.AuthorID, RunID: task.RunID, AutomationID: task.AutomationID, BotID: task.BotID, SessionRef: s.sessionRef(ctx, task)}
 	s.publish(ctx, event.OutboxFinished, task, payload)
 }
 

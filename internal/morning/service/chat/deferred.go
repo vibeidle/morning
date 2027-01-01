@@ -374,9 +374,14 @@ func (s *Service) publishDeferredEvent(ctx context.Context, row agentmodel.Entry
 	if err != nil {
 		return
 	}
+	kind := "approval"
+	if d.IsQuestion() {
+		kind = "question"
+	}
 	data, err := json.Marshal(map[string]any{
 		"sessionID":       d.HostSessionID,
 		"entryID":         string(row.ID),
+		"kind":            kind,
 		"state":           d.State,
 		"decisionMode":    d.DecisionMode,
 		"cancelRequested": d.CancelRequested,

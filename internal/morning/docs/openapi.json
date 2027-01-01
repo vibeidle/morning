@@ -11510,6 +11510,332 @@
                 },
                 "type": "object"
             },
+            "http.NotificationConfigDTO": {
+                "properties": {
+                    "desktopEnabled": {
+                        "type": "boolean"
+                    },
+                    "desktopSilent": {
+                        "type": "boolean"
+                    },
+                    "imEnabled": {
+                        "type": "boolean"
+                    },
+                    "imFallback": {
+                        "$ref": "#/components/schemas/http.NotificationIMTargetDTO"
+                    },
+                    "imPrimary": {
+                        "$ref": "#/components/schemas/http.NotificationIMTargetDTO"
+                    },
+                    "routes": {
+                        "$ref": "#/components/schemas/http.NotificationRoutesDTO"
+                    },
+                    "webhookEnabled": {
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "http.NotificationConfigResp": {
+                "properties": {
+                    "config": {
+                        "$ref": "#/components/schemas/http.NotificationConfigDTO"
+                    },
+                    "desktopSupported": {
+                        "type": "boolean"
+                    },
+                    "imFallbackInfo": {
+                        "$ref": "#/components/schemas/http.NotificationIMTargetInfoResp"
+                    },
+                    "imPrimaryInfo": {
+                        "$ref": "#/components/schemas/http.NotificationIMTargetInfoResp"
+                    }
+                },
+                "type": "object"
+            },
+            "http.NotificationDeliveriesResp": {
+                "properties": {
+                    "hasMore": {
+                        "type": "boolean"
+                    },
+                    "items": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.NotificationDeliveryResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "type": "object"
+            },
+            "http.NotificationDeliveryResp": {
+                "properties": {
+                    "category": {
+                        "enum": [
+                            "ops",
+                            "attention",
+                            "custom",
+                            "test"
+                        ],
+                        "type": "string"
+                    },
+                    "channelKind": {
+                        "enum": [
+                            "desktop",
+                            "im",
+                            "webhook"
+                        ],
+                        "type": "string"
+                    },
+                    "createdAt": {
+                        "type": "string"
+                    },
+                    "dedupKey": {
+                        "type": "string"
+                    },
+                    "error": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": "string"
+                    },
+                    "link": {
+                        "type": "string"
+                    },
+                    "outboxID": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "enum": [
+                            "dispatched",
+                            "pending",
+                            "sent",
+                            "skipped",
+                            "failed"
+                        ],
+                        "type": "string"
+                    },
+                    "summary": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "http.NotificationDismissReq": {
+                "properties": {
+                    "dedupKey": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "dedupKey"
+                ],
+                "type": "object"
+            },
+            "http.NotificationDismissResp": {
+                "properties": {
+                    "deleted": {
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "http.NotificationHealthResp": {
+                "properties": {
+                    "activeCount": {
+                        "type": "integer"
+                    },
+                    "items": {
+                        "items": {
+                            "$ref": "#/components/schemas/http.NotificationStateResp"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "type": "object"
+            },
+            "http.NotificationIMTargetDTO": {
+                "properties": {
+                    "channelID": {
+                        "type": "string"
+                    },
+                    "sessionID": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "channelID",
+                    "sessionID"
+                ],
+                "type": "object"
+            },
+            "http.NotificationIMTargetInfoResp": {
+                "properties": {
+                    "channelID": {
+                        "type": "string"
+                    },
+                    "channelName": {
+                        "type": "string"
+                    },
+                    "channelType": {
+                        "type": "string"
+                    },
+                    "online": {
+                        "type": "boolean"
+                    },
+                    "sessionID": {
+                        "type": "string"
+                    },
+                    "sessionName": {
+                        "type": "string"
+                    },
+                    "sessionType": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "http.NotificationMuteReq": {
+                "properties": {
+                    "dedupKey": {
+                        "type": "string"
+                    },
+                    "durationHours": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "dedupKey"
+                ],
+                "type": "object"
+            },
+            "http.NotificationRouteDTO": {
+                "properties": {
+                    "desktop": {
+                        "type": "boolean"
+                    },
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "im": {
+                        "type": "boolean"
+                    },
+                    "webhook": {
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "http.NotificationRoutesDTO": {
+                "properties": {
+                    "attention": {
+                        "$ref": "#/components/schemas/http.NotificationRouteDTO"
+                    },
+                    "custom": {
+                        "$ref": "#/components/schemas/http.NotificationRouteDTO"
+                    },
+                    "ops": {
+                        "$ref": "#/components/schemas/http.NotificationRouteDTO"
+                    }
+                },
+                "type": "object"
+            },
+            "http.NotificationStateResp": {
+                "properties": {
+                    "dedupKey": {
+                        "type": "string"
+                    },
+                    "firstTriggeredAt": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "enum": [
+                            "channel_offline",
+                            "automation_failures",
+                            "outbox_failed",
+                            "webhook_drop"
+                        ],
+                        "type": "string"
+                    },
+                    "lastNotifiedAt": {
+                        "type": "string"
+                    },
+                    "link": {
+                        "type": "string"
+                    },
+                    "mutedUntil": {
+                        "type": "string"
+                    },
+                    "sourceID": {
+                        "type": "string"
+                    },
+                    "summary": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "updatedAt": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "http.NotificationTestReq": {
+                "properties": {
+                    "channel": {
+                        "enum": [
+                            "desktop",
+                            "im",
+                            "webhook"
+                        ],
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "channel"
+                ],
+                "type": "object"
+            },
+            "http.NotificationTestResp": {
+                "properties": {
+                    "channel": {
+                        "enum": [
+                            "desktop",
+                            "im",
+                            "webhook"
+                        ],
+                        "type": "string"
+                    },
+                    "deliveryID": {
+                        "type": "string"
+                    },
+                    "error": {
+                        "type": "string"
+                    },
+                    "outboxID": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "enum": [
+                            "dispatched",
+                            "pending",
+                            "sent",
+                            "skipped",
+                            "failed"
+                        ],
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
             "http.OutboxAssessmentReq": {
                 "properties": {
                     "basis": {
@@ -22518,6 +22844,150 @@
                     },
                     "data": {
                         "$ref": "#/components/schemas/http.MorningResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_NotificationConfigResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.NotificationConfigResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_NotificationDeliveriesResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.NotificationDeliveriesResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_NotificationDismissResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.NotificationDismissResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_NotificationHealthResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.NotificationHealthResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_NotificationStateResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.NotificationStateResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_NotificationTestResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.NotificationTestResp",
                         "description": "Data is this endpoint's response data, omitted when absent."
                     },
                     "message": {
@@ -49930,6 +50400,564 @@
                     }
                 ],
                 "summary": "Update local instance name",
+                "tags": [
+                    "System"
+                ]
+            }
+        },
+        "/api/v1/notifications/config": {
+            "get": {
+                "description": "Administrator only. Returns persisted notification channel settings, desktop notification support flag, and resolved IM primary/fallback target info.",
+                "operationId": "getNotificationConfig",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_NotificationConfigResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator required"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Read failure"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Get notification configuration",
+                "tags": [
+                    "System"
+                ]
+            },
+            "put": {
+                "description": "Administrator only. Validates and saves delivery channel toggles, IM primary/fallback targets, and per-source routing preferences.",
+                "operationId": "updateNotificationConfig",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/http.NotificationConfigDTO",
+                                "description": "Notification configuration",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "Notification configuration",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_NotificationConfigResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid configuration"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator required"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Save failure"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Update notification configuration",
+                "tags": [
+                    "System"
+                ]
+            }
+        },
+        "/api/v1/notifications/deliveries": {
+            "get": {
+                "description": "Administrator only. Lists recent notification delivery receipts newest-first (default 50, max 200) with cursor pagination via beforeID.",
+                "operationId": "listNotificationDeliveries",
+                "parameters": [
+                    {
+                        "description": "Optional cursor returning deliveries older than this ntf_ ID",
+                        "in": "query",
+                        "name": "beforeID",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Page size (default 50, max 200)",
+                        "in": "query",
+                        "name": "limit",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_NotificationDeliveriesResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid query parameters"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator required"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Read failure"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "List recent notification deliveries",
+                "tags": [
+                    "System"
+                ]
+            }
+        },
+        "/api/v1/notifications/health": {
+            "get": {
+                "description": "Administrator only. Returns the count and list of currently active operational faults (excluding attention approval items).",
+                "operationId": "getNotificationHealth",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_NotificationHealthResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator required"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Read failure"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Get operational health snapshot",
+                "tags": [
+                    "System"
+                ]
+            }
+        },
+        "/api/v1/notifications/states/dismiss": {
+            "post": {
+                "description": "Administrator only. Removes an active operational fault row by dedupKey.",
+                "operationId": "dismissNotificationState",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/http.NotificationDismissReq",
+                                "description": "Dismiss parameters",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "Dismiss parameters",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_NotificationDismissResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid parameters"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator required"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Delete failure"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Dismiss an active operational fault",
+                "tags": [
+                    "System"
+                ]
+            }
+        },
+        "/api/v1/notifications/states/mute": {
+            "post": {
+                "description": "Administrator only. Sets mutedUntil for durationHours (default 24) or clears mute when durationHours is 0.",
+                "operationId": "muteNotificationState",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/http.NotificationMuteReq",
+                                "description": "Mute parameters",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "Mute parameters",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_NotificationStateResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid parameters"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator required"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "State not found"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Update failure"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Mute or unmute an active operational fault",
+                "tags": [
+                    "System"
+                ]
+            }
+        },
+        "/api/v1/notifications/test": {
+            "post": {
+                "description": "Administrator only. Dispatches a test notification through desktop, im, or webhook strictly based on saved configuration.",
+                "operationId": "testNotification",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/http.NotificationTestReq",
+                                "description": "Target delivery channel",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "Target delivery channel",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_NotificationTestResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid channel"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator required"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Channel disabled or unconfigured"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Dispatch failure"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Send test notification",
                 "tags": [
                     "System"
                 ]

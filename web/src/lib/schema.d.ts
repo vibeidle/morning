@@ -3139,6 +3139,130 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/notifications/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get notification configuration
+         * @description Administrator only. Returns persisted notification channel settings, desktop notification support flag, and resolved IM primary/fallback target info.
+         */
+        get: operations["getNotificationConfig"];
+        /**
+         * Update notification configuration
+         * @description Administrator only. Validates and saves delivery channel toggles, IM primary/fallback targets, and per-source routing preferences.
+         */
+        put: operations["updateNotificationConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List recent notification deliveries
+         * @description Administrator only. Lists recent notification delivery receipts newest-first (default 50, max 200) with cursor pagination via beforeID.
+         */
+        get: operations["listNotificationDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get operational health snapshot
+         * @description Administrator only. Returns the count and list of currently active operational faults (excluding attention approval items).
+         */
+        get: operations["getNotificationHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/states/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss an active operational fault
+         * @description Administrator only. Removes an active operational fault row by dedupKey.
+         */
+        post: operations["dismissNotificationState"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/states/mute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mute or unmute an active operational fault
+         * @description Administrator only. Sets mutedUntil for durationHours (default 24) or clears mute when durationHours is 0.
+         */
+        post: operations["muteNotificationState"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send test notification
+         * @description Administrator only. Dispatches a test notification through desktop, im, or webhook strictly based on saved configuration.
+         */
+        post: operations["testNotification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/outbox": {
         parameters: {
             query?: never;
@@ -9782,6 +9906,106 @@ export interface components {
             id?: string;
             name?: string;
         };
+        "http.NotificationConfigDTO": {
+            desktopEnabled?: boolean;
+            desktopSilent?: boolean;
+            imEnabled?: boolean;
+            imFallback?: components["schemas"]["http.NotificationIMTargetDTO"];
+            imPrimary?: components["schemas"]["http.NotificationIMTargetDTO"];
+            routes?: components["schemas"]["http.NotificationRoutesDTO"];
+            webhookEnabled?: boolean;
+        };
+        "http.NotificationConfigResp": {
+            config?: components["schemas"]["http.NotificationConfigDTO"];
+            desktopSupported?: boolean;
+            imFallbackInfo?: components["schemas"]["http.NotificationIMTargetInfoResp"];
+            imPrimaryInfo?: components["schemas"]["http.NotificationIMTargetInfoResp"];
+        };
+        "http.NotificationDeliveriesResp": {
+            hasMore?: boolean;
+            items?: components["schemas"]["http.NotificationDeliveryResp"][];
+        };
+        "http.NotificationDeliveryResp": {
+            /** @enum {string} */
+            category?: "ops" | "attention" | "custom" | "test";
+            /** @enum {string} */
+            channelKind?: "desktop" | "im" | "webhook";
+            createdAt?: string;
+            dedupKey?: string;
+            error?: string;
+            id?: string;
+            kind?: string;
+            link?: string;
+            outboxID?: string;
+            /** @enum {string} */
+            status?: "dispatched" | "pending" | "sent" | "skipped" | "failed";
+            summary?: string;
+            title?: string;
+        };
+        "http.NotificationDismissReq": {
+            dedupKey: string;
+        };
+        "http.NotificationDismissResp": {
+            deleted?: boolean;
+        };
+        "http.NotificationHealthResp": {
+            activeCount?: number;
+            items?: components["schemas"]["http.NotificationStateResp"][];
+        };
+        "http.NotificationIMTargetDTO": {
+            channelID: string;
+            sessionID: string;
+        };
+        "http.NotificationIMTargetInfoResp": {
+            channelID?: string;
+            channelName?: string;
+            channelType?: string;
+            online?: boolean;
+            sessionID?: string;
+            sessionName?: string;
+            sessionType?: string;
+        };
+        "http.NotificationMuteReq": {
+            dedupKey: string;
+            durationHours?: number;
+        };
+        "http.NotificationRouteDTO": {
+            desktop?: boolean;
+            enabled?: boolean;
+            im?: boolean;
+            webhook?: boolean;
+        };
+        "http.NotificationRoutesDTO": {
+            attention?: components["schemas"]["http.NotificationRouteDTO"];
+            custom?: components["schemas"]["http.NotificationRouteDTO"];
+            ops?: components["schemas"]["http.NotificationRouteDTO"];
+        };
+        "http.NotificationStateResp": {
+            dedupKey?: string;
+            firstTriggeredAt?: string;
+            /** @enum {string} */
+            kind?: "channel_offline" | "automation_failures" | "outbox_failed" | "webhook_drop";
+            lastNotifiedAt?: string;
+            link?: string;
+            mutedUntil?: string;
+            sourceID?: string;
+            summary?: string;
+            title?: string;
+            updatedAt?: string;
+        };
+        "http.NotificationTestReq": {
+            /** @enum {string} */
+            channel: "desktop" | "im" | "webhook";
+        };
+        "http.NotificationTestResp": {
+            /** @enum {string} */
+            channel?: "desktop" | "im" | "webhook";
+            deliveryID?: string;
+            error?: string;
+            outboxID?: string;
+            /** @enum {string} */
+            status?: "dispatched" | "pending" | "sent" | "skipped" | "failed";
+        };
         "http.OutboxAssessmentReq": {
             /** @description Basis is the scoring basis. */
             basis?: string;
@@ -13933,6 +14157,78 @@ export interface components {
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.MorningResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_NotificationConfigResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.NotificationConfigResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_NotificationDeliveriesResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.NotificationDeliveriesResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_NotificationDismissResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.NotificationDismissResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_NotificationHealthResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.NotificationHealthResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_NotificationStateResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.NotificationStateResp"];
+            /** @description Message is an optional result description. */
+            message?: string;
+        };
+        "http.SuccessResp-http_NotificationTestResp": {
+            /**
+             * @description Code is "ok" on success.
+             * @example ok
+             * @enum {string}
+             */
+            code: "ok";
+            /** @description Data is this endpoint's response data, omitted when absent. */
+            data?: components["schemas"]["http.NotificationTestResp"];
             /** @description Message is an optional result description. */
             message?: string;
         };
@@ -30331,6 +30627,423 @@ export interface operations {
                 };
             };
             /** @description Storage failure */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    getNotificationConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_NotificationConfigResp"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Read failure */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    updateNotificationConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Notification configuration */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.NotificationConfigDTO"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_NotificationConfigResp"];
+                };
+            };
+            /** @description Invalid configuration */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Save failure */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    listNotificationDeliveries: {
+        parameters: {
+            query?: {
+                /** @description Optional cursor returning deliveries older than this ntf_ ID */
+                beforeID?: string;
+                /** @description Page size (default 50, max 200) */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_NotificationDeliveriesResp"];
+                };
+            };
+            /** @description Invalid query parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Read failure */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    getNotificationHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_NotificationHealthResp"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Read failure */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    dismissNotificationState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Dismiss parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.NotificationDismissReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_NotificationDismissResp"];
+                };
+            };
+            /** @description Invalid parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Delete failure */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    muteNotificationState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Mute parameters */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.NotificationMuteReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_NotificationStateResp"];
+                };
+            };
+            /** @description Invalid parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description State not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Update failure */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+        };
+    };
+    testNotification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Target delivery channel */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["http.NotificationTestReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.SuccessResp-http_NotificationTestResp"];
+                };
+            };
+            /** @description Invalid channel */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Administrator required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Channel disabled or unconfigured */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["http.Response"];
+                };
+            };
+            /** @description Dispatch failure */
             default: {
                 headers: {
                     [name: string]: unknown;

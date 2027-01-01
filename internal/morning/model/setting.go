@@ -34,6 +34,8 @@ const (
 	SettingFileCleanupFailedDays = "fileCleanupFailedDays"
 	// SettingPluginSettings stores instance-wide plugin preferences JSON.
 	SettingPluginSettings = "plugin.settings"
+	// SettingNotificationsConfig stores notification channels and routing configuration JSON.
+	SettingNotificationsConfig = "notifications.config"
 	// PluginReplacementNative is the explicit replacementOrder sentinel selecting the native Morning page.
 	PluginReplacementNative = "$native"
 )
