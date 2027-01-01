@@ -89,7 +89,9 @@ describe("SidebarHealthIndicator (Calm UI)", () => {
     expect(screen.getByText("Telegram 通道持续离线")).toBeTruthy();
     expect(screen.getByText(/已静默/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "管理通知设置" }));
+    const manageBtn = screen.getByRole("button", { name: "管理通知设置" });
+    expect(manageBtn.querySelector("svg")).toBeNull();
+    fireEvent.click(manageBtn);
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/admin/notifications"));
   });
 });

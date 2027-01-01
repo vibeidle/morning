@@ -81,13 +81,13 @@ export function SidebarHealthIndicator({
         collisionPadding={8}
         className="w-80 max-w-[calc(100vw-2rem)] overflow-hidden p-0"
       >
-        <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3.5 py-2.5">
-          <span className="text-xs font-semibold text-foreground">{nt("healthTitle")}</span>
+        <div className="flex h-10 items-center justify-between px-3">
+          <h2 className="text-xs font-semibold text-foreground">{nt("healthTitle")}</h2>
           <span className="text-xs text-muted-foreground tabular">
             {formatMessage(nt("sidebarHealthUnresolved"), { count: activeCount })}
           </span>
         </div>
-        <div className="max-h-72 divide-y divide-border-subtle overflow-y-auto overscroll-contain">
+        <div className="grid max-h-72 overflow-y-auto overscroll-contain border-t border-border-subtle p-1">
           {items.map((item) => {
             const href = item.link && item.link.startsWith("/") ? item.link : "/admin/notifications";
             return (
@@ -95,29 +95,28 @@ export function SidebarHealthIndicator({
                 key={item.dedupKey}
                 type="button"
                 onClick={() => goTo(href)}
-                className="flex min-h-[52px] w-full items-center gap-2.5 px-3.5 py-2 text-left transition-colors outline-none hover:bg-hover focus-visible:bg-hover"
+                className="flex min-h-[52px] w-full items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <div className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="truncate text-[13px] font-medium text-foreground">
+                <span className="grid min-w-0 flex-1 gap-0.5">
+                  <span className="truncate text-sm font-medium text-foreground">
                     {item.title}
                   </span>
-                  <span className="truncate text-xs text-muted-foreground">
+                  <span className="truncate text-xs text-muted-foreground tabular">
                     {formatFaultSubtitle(item)}
                   </span>
-                </div>
+                </span>
                 <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
               </button>
             );
           })}
         </div>
-        <div className="border-t border-border-subtle p-1.5">
+        <div className="border-t border-border-subtle p-1">
           <button
             type="button"
             onClick={() => goTo("/admin/notifications")}
-            className="flex h-8 w-full items-center justify-between rounded-control px-2.5 text-xs font-medium text-foreground transition-colors outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex h-8 w-full items-center rounded-control px-2 text-left text-sm text-foreground transition-colors outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <span>{nt("sidebarManageLink")}</span>
-            <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            {nt("sidebarManageLink")}
           </button>
         </div>
       </PopoverContent>
