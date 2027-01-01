@@ -544,6 +544,8 @@
 .prose-document th { background: var(--sidebar); font-weight: 600; }
 .prose-document :is(th, td) p { margin: 0; }
 .prose-document a { color: inherit; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.prose-document [data-mention-portal],
+.prose-morning [data-mention-portal],
 .prose-document [data-mention-kind],
 .prose-morning [data-mention-kind] { vertical-align: middle; line-height: 1; text-decoration: none; }
 .prose-document [data-mention-kind] a,

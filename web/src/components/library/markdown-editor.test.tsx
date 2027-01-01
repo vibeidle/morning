@@ -636,4 +636,61 @@ describe("MarkdownEditor formatting shortcuts, link popover, and document Cmd+F 
       cache.clear();
     }
   });
+
+  it("mounts inline mention portal hosts with align-middle h-5 leading-none instead of align-baseline", async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      const { container } = render(
+        <QueryClientProvider client={cache}>
+          <EvidencePeekProvider>
+            <DocumentEditor
+              initial={{
+                id: "doc_mention_align",
+                path: "/Notes/MentionAlign.md",
+                kind: "document",
+                etag: "e1",
+                content:
+                  "参考 [规格](morning://files/doc_1) 与 [客户表](morning://tables/tbl_1) 并联系 [林疏影](morning://channels/ch_1/contacts/u_1)。\n",
+                links: [],
+                refs: {
+                  files: {
+                    doc_1: { path: "/Notes/Spec.md", kind: "document" },
+                    tbl_1: { path: "/Data/Customers.data", kind: "table" },
+                  },
+                  identities: {
+                    "morning://channels/ch_1/contacts/u_1": {
+                      kind: "contact",
+                      name: "林疏影",
+                      channelID: "ch_1",
+                      sourceID: "u_1",
+                    },
+                  },
+                },
+              }}
+              navigate={() => {}}
+              renderHeader={() => <div data-testid="doc-header" />}
+            />
+          </EvidencePeekProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelectorAll("[data-mention-portal]").length).toBeGreaterThanOrEqual(3);
+      });
+
+      const portals = Array.from(container.querySelectorAll<HTMLElement>("[data-mention-portal]"));
+      for (const portal of portals) {
+        expect(portal.className).toContain("inline-flex");
+        expect(portal.className).toContain("h-5");
+        expect(portal.className).toContain("items-center");
+        expect(portal.className).toContain("align-middle");
+        expect(portal.className).toContain("leading-none");
+        expect(portal.className).not.toContain("align-baseline");
+      }
+      expect(container.querySelector('[data-mention-kind="file"]')).not.toBeNull();
+      expect(container.querySelector('[data-mention-kind="identity"]')).not.toBeNull();
+    } finally {
+      cache.clear();
+    }
+  });
 });

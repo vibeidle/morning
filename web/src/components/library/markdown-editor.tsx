@@ -562,7 +562,8 @@ function buildMentionDecorations(
     if (!container) {
       container = document.createElement("span");
       container.contentEditable = "false";
-      container.className = "inline-flex align-baseline";
+      container.setAttribute("data-mention-portal", "");
+      container.className = "inline-flex h-5 items-center align-middle leading-none";
       container.addEventListener("mousedown", event => {
         if (event.button === 0) event.preventDefault();
       });
