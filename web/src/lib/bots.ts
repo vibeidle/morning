@@ -135,25 +135,6 @@ export function matchesBotSearch(bot: Pick<Bot, "name" | "description">, query: 
   );
 }
 
-const BOT_AVATAR_TONES = [
-  "bg-option-6-bg text-option-6-fg border-option-6-fg/25",
-  "bg-success-soft text-success border-success/30",
-  "bg-warning-soft text-warning border-warning/30",
-  "bg-option-7-bg text-option-7-fg border-option-7-fg/25",
-  "bg-option-8-bg text-option-8-fg border-option-8-fg/25",
-  "bg-muted text-foreground border-border",
-] as const;
-
-export function botAvatarTone(name?: string): string {
-  const trimmed = (name ?? "").trim();
-  if (!trimmed) return BOT_AVATAR_TONES[BOT_AVATAR_TONES.length - 1];
-  let sum = 0;
-  for (let i = 0; i < trimmed.length; i++) {
-    sum += trimmed.charCodeAt(i);
-  }
-  return BOT_AVATAR_TONES[sum % BOT_AVATAR_TONES.length];
-}
-
 export function botInitials(name?: string, slug?: string): string {
   const text = (name || slug || "B").trim();
   return Array.from(text)[0]?.toUpperCase() ?? "B";

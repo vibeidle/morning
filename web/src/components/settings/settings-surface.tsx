@@ -203,7 +203,7 @@ function AdminSettingsShell() {
                         )}
                         <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")} />
                       </button>
-                      {expanded && <div className="mt-1 mb-1 ml-3.5 grid gap-0.5 border-l border-border-subtle pl-2">{entry.children.map(child => leafLink(child))}</div>}
+                      {expanded && <div className="mt-1 mb-1 ml-[15px] grid gap-0.5 border-l border-border-subtle pl-2">{entry.children.map(child => leafLink(child))}</div>}
                     </div>
                   );
                 })}

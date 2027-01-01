@@ -2201,6 +2201,23 @@ it("persists People & Groups rail state to morning-entities-rail-open, toggles w
         pagination: {},
       });
     }
+    if (path === "/api/v1/identities/detail") {
+      return ok({
+        identityURI: "morning://identities/contact/ch_1/u_1",
+        kind: "contact",
+        name: "林疏影",
+        stats: { messageCount30d: 1, groupCount: 0, refCount: 0, relationCount: 0 },
+      });
+    }
+    if (path === "/api/v1/identities/content") {
+      return ok({
+        scope: "all",
+        unscopedCount: 0,
+        hasMoreAfter: false,
+        counts: { all: 0, document: 0, table_row: 0, chat: 0, run: 0, automation: 0, file: 0 },
+        items: [],
+      });
+    }
     return ok({ items: [] });
   }) as never);
 
@@ -2258,6 +2275,23 @@ it("persists People & Groups rail state to morning-entities-rail-open, toggles w
     await waitFor(() => expect(document.querySelector("[data-directory-rail-drawer]")).not.toBeNull());
     fireEvent.keyDown(window, { key: "[" });
     await waitFor(() => expect(document.querySelector("[data-directory-rail-drawer]")).toBeNull());
+
+    wide = true;
+    act(() => {
+      for (const fn of listeners) fn();
+    });
+    const rail = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[data-directory-rail]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const railBtn = within(rail).getAllByRole("button")[0];
+    railBtn.focus();
+    expect(document.activeElement).toBe(railBtn);
+    fireEvent.keyDown(railBtn, { key: "ArrowDown" });
+    expect(document.activeElement).not.toBe(railBtn);
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(await screen.findByRole("heading", { name: "林疏影" })).toBeTruthy();
   } finally {
     window.matchMedia = prevMatchMedia;
     localStorage.clear();

@@ -139,6 +139,7 @@ test("creates a conversation, verifies reload persistence, and renames, searches
   await page.reload();
   await expect(history.locator(`a[href="/assistant/${sessionID}"]`)).toContainText("Renamed Milestone Thread");
 
+  await history.getByRole("button", { name: assistantLabels.searchSessions, exact: true }).click();
   const searchInput = history.getByPlaceholder(assistantLabels.searchConversations);
   const matchedSearch = page.waitForResponse(res => {
     const url = new URL(res.url());
@@ -176,15 +177,17 @@ test("creates a conversation, verifies reload persistence, and renames, searches
   await expect(history.getByText(assistantLabels.noConversationsYet, { exact: true })).toBeVisible();
   await expect(history.locator(`a[href="/assistant/${sessionID}"]`)).toHaveCount(0);
 
-  const generalListReload = page.waitForResponse(res => {
+  const mixedListReload = page.waitForResponse(res => {
     const url = new URL(res.url());
     return url.pathname === "/api/v1/chat/sessions"
       && res.request().method() === "GET"
-      && url.searchParams.get("general") === "true"
+      && url.searchParams.get("limit") === "100"
+      && !url.searchParams.has("botID")
+      && !url.searchParams.has("keyword")
       && res.status() === 200;
   });
   await page.reload();
-  await generalListReload;
+  await mixedListReload;
   await expect(history.getByText(assistantLabels.noConversationsYet, { exact: true })).toBeVisible();
   await expect(history.locator(`a[href="/assistant/${sessionID}"]`)).toHaveCount(0);
 });

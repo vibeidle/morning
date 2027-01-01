@@ -354,9 +354,15 @@ export function EntitiesWorkbench({
 
       if (event.key === "ArrowDown" || event.key === "j") {
         event.preventDefault();
+        if (document.activeElement instanceof HTMLElement && isInteractiveKeyTarget(document.activeElement)) {
+          document.activeElement.blur();
+        }
         setCursorIndex((prev) => Math.min(items.length - 1, prev + 1));
       } else if (event.key === "ArrowUp" || event.key === "k") {
         event.preventDefault();
+        if (document.activeElement instanceof HTMLElement && isInteractiveKeyTarget(document.activeElement)) {
+          document.activeElement.blur();
+        }
         setCursorIndex((prev) => Math.max(0, prev - 1));
       } else if (event.key === " " && clampedCursor >= 0) {
         event.preventDefault();
