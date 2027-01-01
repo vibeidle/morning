@@ -423,4 +423,90 @@ func TestPreviewHistoryFullCoverageAndReadOnlyInvariants(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("V1 verify regression: unchanged sessions are excluded from BySession and TotalAffectedSessions so directUnresolved session is never crowded out", func(t *testing.T) {
+		dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
+			ctx := t.Context()
+			ch, err := store.EnsureChannel(ctx, "test", "preview-v1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			chans := &filterTestChannels{sessionDecl: true}
+			svc := windowFixture(t, h, store, chans, nil, &recordingPublisher{})
+			svc.SetSessionTargets(model.NewSessionTargets())
+
+			steadyIDs := make([]string, 0, 22)
+			now := time.Now().UTC().Truncate(time.Second)
+			var evs []*model.EventLog
+			for i := 1; i <= 22; i++ {
+				sid := fmt.Sprintf("steady-%02d", i)
+				steadyIDs = append(steadyIDs, sid)
+				ts := now.Add(-time.Duration(40-i) * time.Minute)
+				evs = append(evs, &model.EventLog{
+					ChannelID:     ch.ID,
+					Type:          model.MessageCreated,
+					SessionID:     sid,
+					SessionName:   fmt.Sprintf("Steady %02d", i),
+					MessageID:     fmt.Sprintf("steady-msg-%02d", i),
+					SenderID:      "u1",
+					IsMentionSelf: true,
+					Time:          ts,
+					AdmittedAt:    ts,
+				})
+			}
+			for i := range 3 {
+				ts := now.Add(-time.Duration(5-i) * time.Minute)
+				evs = append(evs, &model.EventLog{
+					ChannelID:   ch.ID,
+					Type:        model.MessageCreated,
+					SessionID:   "unknown-dm",
+					SessionName: "Unknown Session",
+					MessageID:   fmt.Sprintf("unk-%d", i),
+					SenderID:    "u2",
+					Time:        ts,
+					AdmittedAt:  ts,
+				})
+			}
+			if err := store.AppendEventBatch(ctx, evs); err != nil {
+				t.Fatal(err)
+			}
+
+			rule, err := svc.Create(ctx, auth.LocalAdmin, model.AutomationChanges{
+				Name:           new("Mention Only 22"),
+				Trigger:        new("message"),
+				SessionRules:   &[]model.SessionRules{{ChannelID: ch.ID, SessionIDs: steadyIDs}},
+				MessageFilters: &[]model.MessageFilter{{MentionSelf: true}},
+				Action:         &model.AutomationAction{Kind: "script", Code: `export default () => ({})`},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			allIDs := append(append([]string{}, steadyIDs...), "unknown-dm")
+			res, err := svc.PreviewHistory(ctx, auth.LocalAdmin, model.AutomationHistoryPreviewInput{
+				AutomationID: rule.ID,
+				Trigger:      "message",
+				SessionRules: []model.SessionRules{{ChannelID: ch.ID, SessionIDs: allIDs}},
+				MessageFilters: []model.MessageFilter{
+					{DirectOnly: true},
+					{MentionSelf: true},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Counts.Baseline != 22 || res.Counts.Proposed != 22 || res.Counts.Unchanged != 22 || res.Counts.Added != 0 || res.Counts.Removed != 0 || res.Counts.Overlapped != 0 {
+				t.Fatalf("counts = %+v, want baseline=22 proposed=22 unchanged=22 added=0 removed=0 overlapped=0", res.Counts)
+			}
+			if res.DirectUnresolvedCount != 3 {
+				t.Fatalf("DirectUnresolvedCount = %d, want 3", res.DirectUnresolvedCount)
+			}
+			if res.TotalAffectedSessions != 1 || len(res.BySession) != 1 {
+				t.Fatalf("TotalAffectedSessions=%d len(BySession)=%d, want 1/1", res.TotalAffectedSessions, len(res.BySession))
+			}
+			if res.BySession[0].SessionID != "unknown-dm" || !res.BySession[0].DirectUnresolved {
+				t.Fatalf("BySession[0] = %+v, want unknown-dm with DirectUnresolved=true", res.BySession[0])
+			}
+		})
+	})
 }

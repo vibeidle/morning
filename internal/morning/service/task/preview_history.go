@@ -510,28 +510,28 @@ func (s *Service) PreviewHistory(ctx context.Context, subject string, in model.A
 
 	sessions := make([]model.AutomationHistoryPreviewSession, 0, len(sessionMap))
 	for _, bucket := range sessionMap {
+		if bucket.Added == 0 && bucket.Removed == 0 && bucket.Overlapped == 0 && !bucket.DirectUnresolved {
+			continue
+		}
 		sessions = append(sessions, *bucket)
 	}
-	absInt := func(v int) int {
-		if v < 0 {
-			return -v
-		}
-		return v
-	}
 	slices.SortFunc(sessions, func(a, b model.AutomationHistoryPreviewSession) int {
-		da := absInt(a.Added - a.Removed)
-		db := absInt(b.Added - b.Removed)
-		if da != db {
-			return cmp.Compare(db, da)
+		ca := a.Added + a.Removed
+		cb := b.Added + b.Removed
+		if ca != cb {
+			return cmp.Compare(cb, ca)
 		}
-		if a.Proposed != b.Proposed {
-			return cmp.Compare(b.Proposed, a.Proposed)
+		if a.Overlapped != b.Overlapped {
+			return cmp.Compare(b.Overlapped, a.Overlapped)
 		}
 		if a.DirectUnresolved != b.DirectUnresolved {
 			if a.DirectUnresolved {
 				return -1
 			}
 			return 1
+		}
+		if a.Proposed != b.Proposed {
+			return cmp.Compare(b.Proposed, a.Proposed)
 		}
 		if a.ChannelID != b.ChannelID {
 			return cmp.Compare(a.ChannelID, b.ChannelID)
