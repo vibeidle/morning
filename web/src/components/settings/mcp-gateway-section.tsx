@@ -41,10 +41,10 @@ function defaultMCPBaseURL(
   const pub = trimOrigin(sharing.publicURL);
   const lanFirst = dedupeOrigins(sharing.lanURLs ?? [])[0] ?? "";
   if (!isLoopbackHostname(hostname)) {
-    if (pub && candidates.includes(pub) && !isLoopbackOrigin(pub)) return pub;
-    if (lanFirst && candidates.includes(lanFirst)) return lanFirst;
-    if (pub && candidates.includes(pub)) return pub;
-    return candidates[0];
+    const remoteCandidates = dedupeOrigins([sharing.publicURL, ...(sharing.lanURLs ?? [])]).filter(
+      (origin) => !isLoopbackOrigin(origin),
+    );
+    return remoteCandidates[0] ?? "";
   }
   if (local && candidates.includes(local)) return local;
   if (pub && candidates.includes(pub)) return pub;

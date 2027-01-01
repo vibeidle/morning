@@ -523,3 +523,85 @@ it("shows error recovery states when system settings fail to load on Gateway", a
   expect(await screen.findByRole("radiogroup", { name: "访问范围" })).toBeTruthy();
   query.clear();
 });
+
+it("disables Create Key & Copy Prompt and avoids loopback fallback on a non-loopback host when only loopback origins exist", async () => {
+  const originalLocation = window.location;
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: new URL("http://192.168.1.99:5031/admin/network"),
+  });
+  try {
+    mockNetworkReads({
+      sharing: {
+        enabled: true,
+        httpEnabled: true,
+        canToggleHTTP: false,
+        port: 5031,
+        readOnly: false,
+        localURL: "http://127.0.0.1:5031",
+        publicURL: "http://127.0.0.1:5031",
+        lanURLs: [],
+        listening: true,
+      },
+      apiKeys: [],
+    });
+    const post = vi.spyOn(client, "POST");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+    const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderGateway(query);
+
+    const createBtn = (await screen.findByRole("button", { name: "创建密钥并复制提示词" })) as HTMLButtonElement;
+    expect(createBtn.disabled).toBe(true);
+    expect(screen.getByText("当前无可用的 HTTP 接入地址。")).toBeTruthy();
+    expect(screen.queryByText(/127\.0\.0\.1/)).toBeNull();
+
+    fireEvent.click(createBtn);
+    expect(post).not.toHaveBeenCalled();
+    expect(writeText).not.toHaveBeenCalled();
+    query.clear();
+  } finally {
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+  }
+});
+
+it("disables Copy Setup Prompt and avoids loopback fallback on a non-loopback host with an existing admin key when only loopback origins exist", async () => {
+  const originalLocation = window.location;
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: new URL("http://192.168.1.99:5031/admin/network"),
+  });
+  try {
+    mockNetworkReads({
+      sharing: {
+        enabled: true,
+        httpEnabled: true,
+        canToggleHTTP: false,
+        port: 5031,
+        readOnly: false,
+        localURL: "http://127.0.0.1:5031",
+        publicURL: "http://127.0.0.1:5031",
+        lanURLs: [],
+        listening: true,
+      },
+      apiKeys: [makeKey({ id: "key_mcp_only_loopback", name: "MCP", key: "mk_loopback_test" })],
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+
+    const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderGateway(query);
+
+    const copyBtn = (await screen.findByRole("button", { name: "复制配置提示词" })) as HTMLButtonElement;
+    expect(copyBtn.disabled).toBe(true);
+    expect(screen.getByText("当前无可用的 HTTP 接入地址。")).toBeTruthy();
+    expect(screen.queryByText(/127\.0\.0\.1/)).toBeNull();
+
+    fireEvent.click(copyBtn);
+    expect(writeText).not.toHaveBeenCalled();
+    query.clear();
+  } finally {
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+  }
+});
