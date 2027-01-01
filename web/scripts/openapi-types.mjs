@@ -168,10 +168,27 @@ function renderObjectSchema(schema, level, ctx) {
   };
 }
 
+function validateSchemaType(type) {
+  if (type === undefined) return;
+  if (Array.isArray(type)) {
+    for (const item of type) {
+      if (typeof item !== "string" || !KNOWN_TYPES.has(item)) {
+        throw new Error(`Unsupported schema type: ${String(item)}`);
+      }
+    }
+    return;
+  }
+  if (typeof type !== "string" || !KNOWN_TYPES.has(type)) {
+    throw new Error(`Unsupported schema type: ${String(type)}`);
+  }
+}
+
 function renderSchema(schema, level, ctx) {
   if (!isPlainObject(schema)) {
     return { code: "unknown", prec: "atom" };
   }
+
+  validateSchemaType(schema.type);
 
   if (typeof schema.$ref === "string") {
     return applyNullable({ code: resolveSchemaRef(schema.$ref, ctx), prec: "atom" }, schema);
@@ -232,9 +249,6 @@ function renderSchema(schema, level, ctx) {
     if (schema.type.length === 0) return { code: "never", prec: "atom" };
     const variants = [];
     for (const t of schema.type) {
-      if (typeof t !== "string" || !KNOWN_TYPES.has(t)) {
-        throw new Error(`Unsupported schema type: ${String(t)}`);
-      }
       const subSchema = { ...schema, type: t };
       delete subSchema.nullable;
       variants.push(renderSchema(subSchema, level, ctx));
@@ -246,9 +260,6 @@ function renderSchema(schema, level, ctx) {
   }
 
   if (schema.type !== undefined) {
-    if (typeof schema.type !== "string" || !KNOWN_TYPES.has(schema.type)) {
-      throw new Error(`Unsupported schema type: ${String(schema.type)}`);
-    }
     switch (schema.type) {
       case "string":
         return applyNullable({ code: "string", prec: "atom" }, schema);

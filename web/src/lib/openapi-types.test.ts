@@ -405,7 +405,43 @@ describe("web/scripts/openapi-types.mjs", () => {
         paths: {},
         components: { schemas: { Broken: { type: "decimal" } } },
       },
-      /unsupported schema type/i,
+      /Unsupported schema type: decimal/,
+    ],
+    [
+      "unknown schema type with enum",
+      {
+        openapi: "3.1.0",
+        paths: {},
+        components: { schemas: { Broken: { type: "decimal", enum: ["a", "b"] } } },
+      },
+      /Unsupported schema type: decimal/,
+    ],
+    [
+      "unknown schema type in type array with enum",
+      {
+        openapi: "3.1.0",
+        paths: {},
+        components: { schemas: { Broken: { type: ["string", "decimal"], enum: ["a", "b"] } } },
+      },
+      /Unsupported schema type: decimal/,
+    ],
+    [
+      "unknown schema type in type array",
+      {
+        openapi: "3.1.0",
+        paths: {},
+        components: { schemas: { Broken: { type: ["string", "decimal"] } } },
+      },
+      /Unsupported schema type: decimal/,
+    ],
+    [
+      "unknown schema type with oneOf",
+      {
+        openapi: "3.1.0",
+        paths: {},
+        components: { schemas: { Broken: { type: "decimal", oneOf: [{ type: "string" }] } } },
+      },
+      /Unsupported schema type: decimal/,
     ],
     [
       "missing operationId",
@@ -436,5 +472,9 @@ describe("web/scripts/openapi-types.mjs", () => {
     const res = runCLI([inputPath, "-o", outputPath]);
     expect(res.status).toBe(1);
     expect(res.stderr).toMatch(pattern);
+
+    const checkRes = runCLI([inputPath, "-o", outputPath, "--check"]);
+    expect(checkRes.status).toBe(1);
+    expect(checkRes.stderr).toMatch(pattern);
   });
 });
