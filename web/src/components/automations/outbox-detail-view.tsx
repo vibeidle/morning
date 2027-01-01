@@ -108,7 +108,8 @@ export function outboxHoldReasonText(reason?: string): string {
 }
 
 export type OutboxSenderAttribution = {
-  bot?: Pick<Schemas["http.BotResp"], "id" | "name" | "ownerPlugin">;
+  bot?: Pick<Schemas["http.BotResp"], "id" | "name" | "ownerPlugin"> &
+    Partial<Pick<Schemas["http.BotResp"], "avatar" | "enabled">>;
   automation?: Pick<Schemas["http.AutomationResp"], "id" | "name" | "ownerPlugin">;
 };
 
@@ -117,6 +118,9 @@ export function outboxSenderDisplay(
   attribution?: OutboxSenderAttribution,
 ): {
   name: string;
+  botID?: string;
+  botAvatar?: string;
+  botDisabled?: boolean;
   botName?: string;
   ruleName?: string;
   ruleOwnerPlugin?: string;
@@ -128,6 +132,9 @@ export function outboxSenderDisplay(
   modeNote: string;
 } {
   const botOwnerPlugin = attribution?.bot?.ownerPlugin?.trim() || undefined;
+  const botID = task.botID?.trim() || attribution?.bot?.id?.trim() || undefined;
+  const botAvatar = attribution?.bot?.avatar?.trim() || undefined;
+  const botDisabled = attribution?.bot?.enabled === false;
   const ruleOwnerPlugin = attribution?.automation?.ownerPlugin?.trim() || undefined;
   const ruleName = attribution?.automation?.name?.trim() || undefined;
 
@@ -152,6 +159,9 @@ export function outboxSenderDisplay(
     const ruleNote = botName && ruleName ? ruleName : undefined;
     return {
       name,
+      botID,
+      botAvatar,
+      botDisabled,
       botName,
       ruleName,
       ruleOwnerPlugin,
@@ -173,6 +183,9 @@ export function outboxSenderDisplay(
     const name = botName || workbenchText.outboxSenderChat;
     return {
       name,
+      botID,
+      botAvatar,
+      botDisabled,
       botName,
       botOwnerPlugin,
       pluginBadge: botOwnerPlugin,
@@ -210,7 +223,15 @@ export function OutboxSenderAvatar({
   size?: "xs" | "sm";
 }) {
   if (sender.botName) {
-    return <BotAvatar name={sender.botName} size={size} />;
+    return (
+      <BotAvatar
+        id={sender.botID}
+        avatar={sender.botAvatar}
+        name={sender.botName}
+        disabled={sender.botDisabled}
+        size={size}
+      />
+    );
   }
   return (
     <span

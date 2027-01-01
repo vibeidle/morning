@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HeaderLocation, PageHeaderFrame } from "@/components/layout/page";
 import { ApiError, client } from "@/lib/api";
-import { botAvatarTone } from "@/lib/bots";
+import { defaultBotAvatarPreset } from "@/lib/bot-avatar";
 import { events, type CloudEvent } from "@/lib/events";
 import { chooseLocale } from "@/locales/locale-state";
 import AutomationDetailPage from "./automation-detail";
@@ -601,13 +601,12 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
     expect(within(table).getByText("Ops Assistant")).toBeTruthy();
     expect(within(table).queryByText("Billing Helper")).toBeNull();
 
-    const expectedToneTokens = botAvatarTone("Ops Assistant").split(/\s+/).filter(Boolean);
+    const presetObj = defaultBotAvatarPreset("bot_ops_name");
+    const expectedPreset = `${presetObj.mascot}/${presetObj.color}`;
     const listAvatar = document.querySelector<HTMLElement>('[data-bot-row="bot_ops_name"] [data-bot-avatar="Ops Assistant"]');
     expect(listAvatar).not.toBeNull();
     expect(listAvatar?.getAttribute("aria-hidden")).toBe("true");
-    for (const token of expectedToneTokens) {
-      expect(listAvatar?.classList.contains(token)).toBe(true);
-    }
+    expect(listAvatar?.getAttribute("data-bot-avatar-preset")).toBe(expectedPreset);
 
     fireEvent.click(within(table).getByText("Ops Assistant"));
     await waitFor(() => expect(router.state.location.pathname).toBe("/bots/bot_ops_name"));
@@ -617,9 +616,7 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
     const detailAvatar = document.querySelector<HTMLElement>('[data-bot-detail-article] [data-bot-avatar="Ops Assistant"]');
     expect(detailAvatar).not.toBeNull();
     expect(detailAvatar?.getAttribute("aria-hidden")).toBe("true");
-    for (const token of expectedToneTokens) {
-      expect(detailAvatar?.classList.contains(token)).toBe(true);
-    }
+    expect(detailAvatar?.getAttribute("data-bot-avatar-preset")).toBe(expectedPreset);
 
     await router.navigate({ to: "/automations" });
     const railAvatar = await waitFor(() => {
@@ -628,9 +625,7 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
       return el!;
     });
     expect(railAvatar.getAttribute("aria-hidden")).toBe("true");
-    for (const token of expectedToneTokens) {
-      expect(railAvatar.classList.contains(token)).toBe(true);
-    }
+    expect(railAvatar.getAttribute("data-bot-avatar-preset")).toBe(expectedPreset);
 
     await router.navigate({ to: "/bots/$botID", params: { botID: "bot_64" } });
     await screen.findByRole("heading", { name: "甲".repeat(64) });
@@ -651,6 +646,75 @@ describe("Bots workbench v2 (SPEC §5.3, §5.4, §5.5.3)", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(patchCalls).toHaveLength(1));
     expect(patchCalls[0].body).toEqual({ model: "fast" });
+  });
+
+  it("lets users pick mascot and color presets on /bots/new and in BotEditDialog", async () => {
+    const postBodies: Array<Record<string, unknown>> = [];
+    const patchBodies: Array<Record<string, unknown>> = [];
+    let currentBot = { ...bot1, avatar: "preset:fox/sky" };
+
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/attention") return ok({ items: [], counts: { all: 0, outbox: 0, action: 0, question: 0, attention: 0 } });
+      if (path === "/api/v1/bots") return ok({ items: [currentBot] });
+      if (path === "/api/v1/bots/{botID}") return ok(currentBot);
+      if (path === "/api/v1/automations") return ok({ items: [], pagination: {} });
+      if (path === "/api/v1/runs") return ok({ items: [], runs: [], queued: [], unrecordedTerminals: [], pagination: {} });
+      if (path === "/api/v1/models") return ok({ items: [] });
+      if (path === "/api/v1/mcp/servers") return ok({ items: [] });
+      if (path === "/api/v1/library/files/read") throw new ApiError(404, "not_found", "not found");
+      if (path === "/api/v1/library/files/list") return ok([]);
+      return ok({ items: [] });
+    }) as never);
+
+    vi.spyOn(client, "POST").mockImplementation((async (path: string, init?: { body?: Record<string, unknown> }) => {
+      if (path === "/api/v1/bots") {
+        const body = init?.body ?? {};
+        postBodies.push(body);
+        return ok({
+          ...bot1,
+          id: "bot_avatar_created",
+          name: String(body.name ?? ""),
+          avatar: String(body.avatar ?? ""),
+          slug: "avatar-created",
+        });
+      }
+      return ok({});
+    }) as never);
+
+    vi.spyOn(client, "PATCH").mockImplementation((async (_path: string, init?: { body?: Record<string, unknown> }) => {
+      const body = init?.body ?? {};
+      patchBodies.push(body);
+      currentBot = { ...currentBot, ...(body as Partial<typeof currentBot>), updatedAt: "2026-12-21T05:00:00Z" };
+      return ok(currentBot);
+    }) as never);
+
+    const { router } = renderBotsApp("/bots/new");
+    const pickerTrigger = await screen.findByRole("button", { name: "更换头像" });
+    fireEvent.click(pickerTrigger);
+    fireEvent.click(await screen.findByRole("button", { name: "小猫头鹰" }));
+    fireEvent.click(screen.getByRole("button", { name: "薄荷" }));
+    expect(document.querySelector('[data-bot-avatar-preview] [data-bot-avatar-preset="owl/mint"]')).not.toBeNull();
+
+    fireEvent.change(screen.getByLabelText(/名称/), { target: { value: "巡检猫头鹰" } });
+    fireEvent.click(screen.getByRole("button", { name: "通道巡检与日报汇总" }));
+    fireEvent.click(screen.getByRole("button", { name: /创建 Bot/ }));
+
+    await waitFor(() => expect(postBodies).toHaveLength(1));
+    expect(postBodies[0].avatar).toBe("preset:owl/mint");
+
+    await router.navigate({ to: "/bots/$botID", params: { botID: bot1.id } });
+    await screen.findByRole("heading", { name: bot1.name });
+    fireEvent.pointerDown(screen.getByRole("button", { name: "页面操作" }), { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "编辑资料" }));
+    const dialog = await screen.findByRole("dialog");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "更换头像" }));
+    fireEvent.click(await screen.findByRole("button", { name: "小机器人" }));
+    fireEvent.click(screen.getByRole("button", { name: "蜜桃" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(patchBodies).toHaveLength(1));
+    expect(patchBodies[0]).toEqual({ avatar: "preset:robot/peach" });
   });
 
   it("M1: locks SOUL textarea while PUT is in flight so receipt never swallows edits and re-read matches saved content", async () => {

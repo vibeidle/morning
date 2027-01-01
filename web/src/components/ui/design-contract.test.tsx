@@ -19,6 +19,7 @@ import { sectionToneClass } from "@/components/table/record-page-designer";
 import { TOKEN_FALLBACK_CSS } from "@/kit/core/tokens";
 import { client } from "@/lib/api";
 import { events } from "@/lib/events";
+import { BOT_AVATAR_COLORS, BOT_AVATAR_MASCOTS } from "@/lib/bot-avatar";
 import { PLUGIN_THEME_TOKENS } from "@/lib/view-bridge/types";
 import { chooseLocale } from "@/locales/locale-state";
 import AssistantPage from "@/pages/assistant";
@@ -1646,5 +1647,44 @@ async function findUndeclaredColorUtilities(files: Array<{ rel: string; content:
       expect(content, `${rel} must not hardcode legacy 208px rail width`).not.toContain("w-[208px]");
       expect(content, `${rel} must not use translucent bg-sidebar/60 on subnav`).not.toContain("bg-sidebar/60");
     }
+  });
+
+  it("enforces append-only BotAvatar preset IDs, paired light/dark swatch rules, and zero SVG blur filters", () => {
+    expect(BOT_AVATAR_MASCOTS.slice(0, 16)).toEqual([
+      "fox",
+      "cat",
+      "bear",
+      "rabbit",
+      "dog",
+      "koala",
+      "penguin",
+      "duck",
+      "owl",
+      "frog",
+      "octopus",
+      "ghost",
+      "cloud",
+      "sun",
+      "mushroom",
+      "robot",
+    ]);
+    expect(BOT_AVATAR_COLORS.slice(0, 10)).toEqual([
+      "sand",
+      "peach",
+      "rose",
+      "lavender",
+      "sky",
+      "teal",
+      "mint",
+      "slate",
+      "cocoa",
+      "charcoal",
+    ]);
+    for (const color of BOT_AVATAR_COLORS) {
+      expect(cssSource, `missing light swatch rule for ${color}`).toContain(`[data-bot-avatar-bg="${color}"]`);
+      expect(cssSource, `missing dark swatch rule for ${color}`).toContain(`.dark [data-bot-avatar-bg="${color}"]`);
+    }
+    const avatarSource = readFileSync(join(srcRoot, "components/bots/bot-avatar.tsx"), "utf8");
+    expect(avatarSource).not.toContain("feGaussianBlur");
   });
 });

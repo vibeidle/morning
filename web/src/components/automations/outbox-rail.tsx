@@ -98,7 +98,7 @@ export function OutboxFilterRail({
               key={bot.id}
               label={bot.name}
               active={active}
-              icon={<BotAvatar name={bot.name} size="xs" />}
+              icon={<BotAvatar id={bot.id} avatar={bot.avatar} name={bot.name} disabled={!bot.enabled} size="xs" />}
               onClick={() =>
                 onSelectSender(active ? { botID: undefined, authorKind: undefined } : { botID: bot.id, authorKind: undefined })
               }

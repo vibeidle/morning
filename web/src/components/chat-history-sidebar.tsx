@@ -351,7 +351,7 @@ function SessionRow({
         aria-current={selected ? "page" : undefined}
         className={cn("flex h-full min-w-0 flex-1 items-center gap-2 pr-2", indented ? "pl-8" : "pl-2")}
       >
-        {bot && <BotAvatar name={bot.name} size="xs" className={cn(!bot.enabled && "opacity-35")} />}
+        {bot && <BotAvatar id={bot.id} avatar={bot.avatar} name={bot.name} disabled={!bot.enabled} size="xs" />}
         <span className={cn("min-w-0 flex-1 truncate", selected ? "font-medium text-foreground" : "text-sidebar-foreground")} title={title}>
           {title}
         </span>
@@ -465,7 +465,7 @@ function BotAgentRow({
             className={cn("size-3 shrink-0 text-faint transition-transform duration-150", expanded && "rotate-90")}
             aria-hidden
           />
-          <BotAvatar name={bot.name} size="sm" className={cn(!bot.enabled && "opacity-35")} />
+          <BotAvatar id={bot.id} avatar={bot.avatar} name={bot.name} disabled={!bot.enabled} size="sm" />
           <span
             className={cn(
               "min-w-0 flex-1 truncate text-[13px] font-medium",

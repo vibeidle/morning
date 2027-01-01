@@ -1070,7 +1070,7 @@ export function BotDetailArticle({
       )}
 
       <div className="flex items-start gap-4">
-        <BotAvatar name={bot.name} size="lg" />
+        <BotAvatar id={bot.id} avatar={bot.avatar} name={bot.name} disabled={!bot.enabled} size="lg" />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
             <p

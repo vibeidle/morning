@@ -687,7 +687,7 @@ function Conversation({
         {showEmptyState ? (
           activeBotID ? (
             <div key="assistant-bot-greeting" className="flex flex-col items-center gap-2.5 text-center">
-              <BotAvatar name={boundBot?.name || activeBotID} size="lg" className={cn(isBoundBotDisabled && "opacity-35")} />
+              <BotAvatar id={boundBot?.id || activeBotID} avatar={boundBot?.avatar} name={boundBot?.name || activeBotID} disabled={isBoundBotDisabled} size="lg" />
               <span className="text-[17px] font-semibold tracking-tight text-foreground">
                 {boundBot?.name || activeBotID}
               </span>
@@ -1026,7 +1026,7 @@ export default function AssistantPage() {
 
   const headerTitleContent = activeBotID ? (
     <span className="inline-flex min-w-0 max-w-full items-center gap-2">
-      <BotAvatar name={botDisplayName} size="sm" className={cn(isBoundBotDisabled && "opacity-35")} />
+      <BotAvatar id={boundBot?.id || activeBotID} avatar={boundBot?.avatar} name={botDisplayName} disabled={isBoundBotDisabled} size="sm" />
       <span className="shrink-0 font-semibold text-foreground">{botDisplayName}</span>
       <span aria-hidden className="shrink-0 font-normal text-faint">/</span>
       {sessionID ? (

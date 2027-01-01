@@ -144,7 +144,7 @@ export function AutomationsFilterRail({
             key={bot.id}
             label={bot.name}
             active={botFilter === bot.id}
-            icon={<BotAvatar name={bot.name} size="xs" />}
+            icon={<BotAvatar id={bot.id} avatar={bot.avatar} name={bot.name} disabled={!bot.enabled} size="xs" />}
             onClick={() => onSelectBot(botFilter === bot.id ? "" : bot.id)}
           />
         ))}

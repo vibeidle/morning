@@ -1024,12 +1024,12 @@ export default function AutomationDetailPage() {
                         params={{ botID: boundBot.id }}
                         className="inline-flex items-center gap-1.5 font-medium text-foreground hover:text-primary hover:underline"
                       >
-                        <BotAvatar name={boundBot.name} size="sm" />
+                        <BotAvatar id={boundBot.id} avatar={boundBot.avatar} name={boundBot.name} disabled={!boundBot.enabled} size="sm" />
                         <span>{boundBot.name}</span>
                       </Link>
                     ) : t.botID ? (
                       <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                        <BotAvatar name={t.botID} size="sm" />
+                        <BotAvatar id={t.botID} name={t.botID} size="sm" />
                         <span>{t.botID}</span>
                       </span>
                     ) : (

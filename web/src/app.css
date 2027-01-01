@@ -661,3 +661,30 @@
 .dark .library-folder-guide {
   background: linear-gradient(var(--input), var(--input)) 11px 0 / 1px 100% no-repeat;
 }
+
+/* Bot preset avatar paired light/dark backgrounds and small-size detail simplification. */
+[data-bot-avatar-bg="sand"] { background-color: #dcc49d; }
+[data-bot-avatar-bg="peach"] { background-color: #f5c3a8; }
+[data-bot-avatar-bg="rose"] { background-color: #edb4c0; }
+[data-bot-avatar-bg="lavender"] { background-color: #d0c3ec; }
+[data-bot-avatar-bg="sky"] { background-color: #b4d0f2; }
+[data-bot-avatar-bg="teal"] { background-color: #a0d3d1; }
+[data-bot-avatar-bg="mint"] { background-color: #b1d9b8; }
+[data-bot-avatar-bg="slate"] { background-color: #bcc6d4; }
+[data-bot-avatar-bg="cocoa"] { background-color: #c6aa9b; }
+[data-bot-avatar-bg="charcoal"] { background-color: #44444e; }
+
+.dark [data-bot-avatar-bg="sand"] { background-color: #5c4d34; }
+.dark [data-bot-avatar-bg="peach"] { background-color: #7a432f; }
+.dark [data-bot-avatar-bg="rose"] { background-color: #7d4658; }
+.dark [data-bot-avatar-bg="lavender"] { background-color: #4f4176; }
+.dark [data-bot-avatar-bg="sky"] { background-color: #33507a; }
+.dark [data-bot-avatar-bg="teal"] { background-color: #2f6868; }
+.dark [data-bot-avatar-bg="mint"] { background-color: #3a6a4b; }
+.dark [data-bot-avatar-bg="slate"] { background-color: #4a5363; }
+.dark [data-bot-avatar-bg="cocoa"] { background-color: #674f45; }
+.dark [data-bot-avatar-bg="charcoal"] { background-color: #34343d; }
+
+[data-bot-avatar-detail="hide"] .bot-avatar-detail {
+  display: none;
+}

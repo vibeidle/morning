@@ -76,7 +76,7 @@ export function RunsFilterRail({
               key={bot.id}
               label={bot.name}
               active={botID === bot.id}
-              icon={<BotAvatar name={bot.name} size="xs" />}
+              icon={<BotAvatar id={bot.id} avatar={bot.avatar} name={bot.name} disabled={!bot.enabled} size="xs" />}
               onClick={() => onSelectBot(botID === bot.id ? "" : bot.id)}
             />
           ))}

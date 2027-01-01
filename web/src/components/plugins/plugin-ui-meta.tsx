@@ -13,6 +13,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { BotAvatar } from "@/components/bots/bot-avatar";
 import { PluginIcon, type PluginIconSpec } from "@/components/plugins/plugin-icon";
 import {
   deterministicToneIndex,
@@ -95,19 +96,21 @@ export function PluginIconTile({
   );
 }
 
-/** Deterministic tinted initial avatar for plugin Bots. */
-export function PluginBotAvatar({ name, className }: { name: string; className?: string }) {
-  const tone = deterministicToneIndex(name);
-  const initial = Array.from(name.trim())[0]?.toUpperCase() || "B";
-  return (
-    <span
-      className={cn("inline-flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold select-none", className)}
-      style={{ backgroundColor: OPTION_BG_VAR[tone], color: OPTION_FG_VAR[tone] }}
-      aria-hidden="true"
-    >
-      {initial}
-    </span>
-  );
+/** Renders plugin Bot avatars via the unified BotAvatar component. */
+export function PluginBotAvatar({
+  id,
+  avatar,
+  name,
+  disabled,
+  className,
+}: {
+  id?: string;
+  avatar?: string;
+  name: string;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return <BotAvatar id={id} avatar={avatar} name={name} size="md" disabled={disabled} className={className} />;
 }
 
 export function permissionMeta(key: string): {

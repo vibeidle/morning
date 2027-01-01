@@ -10,7 +10,7 @@ import { QuestionCard } from "@/components/chat-questions";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Input, Textarea } from "@/components/ui/form";
-import { client, errorMessage, unwrap } from "@/lib/api";
+import { client, errorMessage, unwrap, type Bot } from "@/lib/api";
 import {
   attentionKeys,
   generateApprovalRequestID,
@@ -667,10 +667,14 @@ export function AttentionDetailArticle({
   onCompleted?: () => void;
 }) {
   useLocale();
+  const queryClient = useQueryClient();
   const typeMeta = attentionTypeDisplay(item);
   const chatSessionID = item.chatApproval?.sessionID || item.chatQuestion?.sessionID || "";
   const runID = item.runID?.trim() || "";
-  const botDisplayName = item.botName?.trim() || item.automationAlert?.botName?.trim() || "";
+  const botID = item.botID?.trim() || item.automationAlert?.botID?.trim() || "";
+  const cachedBots = queryClient.getQueryData<Bot[]>(botKeys.list());
+  const matchedBot = botID ? cachedBots?.find((entry) => entry.id === botID) : undefined;
+  const botDisplayName = item.botName?.trim() || item.automationAlert?.botName?.trim() || matchedBot?.name?.trim() || "";
   const ruleDisplayName = item.automationName?.trim() || "";
   const hasRuleContext = Boolean(
     ruleDisplayName || item.automationID?.trim() || item.automationAlert?.automationID?.trim(),
@@ -707,7 +711,13 @@ export function AttentionDetailArticle({
         </dt>
         <dd data-attention-from="" className="m-0 flex min-w-0 flex-wrap items-center gap-1.5 leading-[26px]">
           {botDisplayName ? (
-            <BotAvatar name={botDisplayName} size="sm" />
+            <BotAvatar
+              id={matchedBot?.id || botID || undefined}
+              avatar={matchedBot?.avatar}
+              name={botDisplayName}
+              disabled={matchedBot ? !matchedBot.enabled : false}
+              size="sm"
+            />
           ) : hasRuleContext ? (
             <span
               aria-hidden="true"

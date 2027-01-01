@@ -142,7 +142,7 @@ export function DetailAutomationTab({
                 <div key={bot.id} className="overflow-hidden rounded-card border border-border bg-card">
                   <div className="flex flex-wrap items-center gap-3.5 px-4 py-3">
                     <div className={cn("flex min-w-[200px] flex-1 items-center gap-3", !live && "opacity-65")}>
-                      <PluginBotAvatar name={bot.name} />
+                      <PluginBotAvatar id={bot.id} avatar={bot.avatar} name={bot.name} disabled={!live} />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-sm font-semibold text-foreground">{bot.name}</span>

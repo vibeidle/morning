@@ -23,7 +23,7 @@ import {
 import { BotAvatar } from "@/components/bots/bot-avatar";
 import { LoadMore } from "@/components/common";
 import { Badge, EmptyState, LoadError, Skeleton } from "@/components/ui/display";
-import type { Automation, Principal, Run } from "@/lib/api";
+import type { Automation, Bot as BotRecord, Principal, Run } from "@/lib/api";
 import { useDebouncedSearch } from "@/lib/attention";
 import { automationKeys } from "@/lib/automations";
 import { useBots } from "@/lib/bots";
@@ -114,11 +114,13 @@ function RunOutputCell({ run }: { run: Run }) {
 
 function RunTableRow({
   run,
+  bot,
   isQueued,
   isUnrecorded,
   onOpen,
 }: {
   run: Run;
+  bot?: BotRecord;
   isQueued: boolean;
   isUnrecorded: boolean;
   onOpen: () => void;
@@ -201,7 +203,7 @@ function RunTableRow({
         <span className="hidden min-w-0 items-center gap-1.5 @[720px]/table:flex">
           {botName ? (
             <>
-              <BotAvatar name={botName} size="xs" />
+              <BotAvatar id={bot?.id || run.botID} avatar={bot?.avatar} name={botName} disabled={bot ? !bot.enabled : false} size="xs" />
               <span data-run-bot-badge={run.botID || undefined} className="truncate text-[12.5px] text-foreground">
                 {botName}
               </span>
@@ -248,6 +250,7 @@ export default function RunsPage() {
 
   const botsQuery = useBots(isAdmin);
   const bots = botsQuery.data ?? [];
+  const botsByID = useMemo(() => new Map(bots.map((item) => [item.id, item])), [bots]);
 
   const view: RunsWorkbenchView = resolveRunsWorkbenchView(search.view);
   const botID = search.botID ?? "";
@@ -520,6 +523,7 @@ export default function RunsPage() {
                       <RunTableRow
                         key={run.id}
                         run={run}
+                        bot={run.botID ? botsByID.get(run.botID) : undefined}
                         isQueued={groups.active.queuedIDs.has(run.id)}
                         isUnrecorded={false}
                         onOpen={() => openRun(run.id)}
@@ -551,6 +555,7 @@ export default function RunsPage() {
                       <RunTableRow
                         key={run.id}
                         run={run}
+                        bot={run.botID ? botsByID.get(run.botID) : undefined}
                         isQueued={false}
                         isUnrecorded={groups.failed.unrecordedIDs.has(run.id)}
                         onOpen={() => openRun(run.id)}
@@ -618,6 +623,7 @@ export default function RunsPage() {
                             <RunTableRow
                               key={run.id}
                               run={run}
+                              bot={run.botID ? botsByID.get(run.botID) : undefined}
                               isQueued={false}
                               isUnrecorded={groups.done.unrecordedIDs.has(run.id)}
                               onOpen={() => openRun(run.id)}
