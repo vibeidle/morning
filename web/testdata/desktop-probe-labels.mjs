@@ -21,7 +21,8 @@ const systemText = select(system.adminSystemEnglish, system.adminSystemChinese);
 const shell = select(library.libraryEnglish, library.libraryChinese);
 const labels = {
   SystemTitle: shell.ShellGeneral,
-  BrowserAccess: systemText.browserAccess,
+  ListenScope: systemText.listenScope,
+  CopyLocalAddress: systemText.copyLocalAddress,
   AddressUnavailable: systemText.addressUnavailable,
   OpenLogFolder: systemText.openLogFolder,
   Copy: systemText.copy,

@@ -24,6 +24,14 @@ Tool naming & discovery rules:
 - `ask_user` and downstream external `mcp.*` tools are excluded from external MCP sessions.
 - This guide is also served directly as plain Markdown at `GET <base-url>/SKILL.md` (no authentication required).
 
+Example Codex configuration (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.morning]
+url = "http://127.0.0.1:5031/mcp"
+http_headers = { Authorization = "Bearer <admin-api-key>" }
+```
+
 ### `morning` CLI
 
 On the same machine as morning, the CLI connects directly to `MORNING_HOME/run/channel.sock` without needing an HTTP gateway or API key:

@@ -10,7 +10,7 @@ import (
 )
 
 type webProbeLabels struct {
-	SystemTitle, BrowserAccess, AddressUnavailable                          string
+	SystemTitle, ListenScope, CopyLocalAddress, AddressUnavailable          string
 	OpenLogFolder, Copy, Copied, OpenInBrowser, Settings, Library           string
 	Language, ChangeLanguage                                                string
 	RowMenu, FullPage, Saved, Saving, KeepEditing, Discard                  string

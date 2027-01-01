@@ -218,7 +218,7 @@ func TestWebActionsWindowProbe(test *testing.T) {
 	if err := window.Page().LoadURL(webPreviewOrigin + "/admin/network"); err != nil {
 		test.Fatal(err)
 	}
-	probe.wait("Gateway settings and its app-only row", `location.pathname === '/admin/network' && `+webProbeFindText("h2,h3", labels.BrowserAccess)+` && document.querySelector('main input')?.value && document.querySelector('main button')`)
+	probe.wait("Gateway settings and its access scope row", `location.pathname === '/admin/network' && `+webProbeFindText("h2,h3", labels.ListenScope)+` && document.querySelector('main input')?.value && document.querySelector('main button')`)
 	if actionsFixture.bindAddress == "" {
 		test.Run("listening", func(test *testing.T) { checkWebActionsAddress(test, webPluginProbe{test, window}, labels) })
 	} else {
@@ -541,7 +541,7 @@ func checkWebActionsAddress(test *testing.T, probe webPluginProbe, labels webPro
 		test.Fatalf("daemon address %q /health: HTTP %d", address, response.StatusCode)
 	}
 	probe.wait("Gateway shows the daemon's assigned address", fmt.Sprintf(`Array.from(document.querySelectorAll('main p, main code')).some(node => node.textContent.trim() === %q)`, address))
-	probe.eval(webProbeFindText("main button", labels.Copy) + `.click(); return true`)
+	probe.eval(webProbeByLabel("main button", labels.CopyLocalAddress) + `.click(); return true`)
 	probe.wait("Copy confirmation toast", webProbeFindText("[data-sonner-toast]", labels.Copied))
 	if actual := mygo.Clipboard.ReadText(); actual != address {
 		test.Error("Copy did not write the daemon address to the clipboard")

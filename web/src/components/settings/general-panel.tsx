@@ -291,7 +291,7 @@ export function LANSharingSection({ initial }: { initial: Schemas["http.LANShari
     | { kind: "lan"; url: string; group: "lan" };
 
   const tagWidthClass = locale === "zh-Hans" ? "min-w-12" : "min-w-[5.75rem]";
-  const foldOffsetClass = locale === "zh-Hans" ? "ml-12" : "ml-[5.75rem]";
+  const foldOffsetClass = locale === "zh-Hans" ? "ml-[3.25rem]" : "ml-[6rem]";
 
   const addressArea = (() => {
     if (!sharing.httpEnabled) return null;
