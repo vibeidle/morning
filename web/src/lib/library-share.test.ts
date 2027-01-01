@@ -34,11 +34,6 @@ describe("desktop canonical morning:// shareable links", () => {
       expect(libraryLink(viewURI)).toBe("/library?nodeID=tbl_1&view=view_sales");
       expect(findBareMorningURIs(`See ${viewURI}`).map((item) => item.uri)).toEqual([viewURI]);
 
-      const viewHashURI = shareableLibraryURL({ id: "tbl_1", kind: "table", view: "view_sales", hash: "sec-1" }, desktopOrigin);
-      expect(viewHashURI).toBe("morning://library?nodeID=tbl_1&view=view_sales#sec-1");
-      expect(libraryLink(viewHashURI)).toBe("/library?nodeID=tbl_1&view=view_sales#sec-1");
-      expect(findBareMorningURIs(`See ${viewHashURI}`).map((item) => item.uri)).toEqual([viewHashURI]);
-
       const rowURI = shareableLibraryURL({ id: "tbl_1", kind: "table", row: "row_42" }, desktopOrigin);
       expect(rowURI).toBe("morning://tables/tbl_1/rows/row_42");
       expect(libraryLink(rowURI)).toBe("/library?nodeID=tbl_1&row=row_42");

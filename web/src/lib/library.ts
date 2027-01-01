@@ -145,26 +145,21 @@ export function isInternalDesktopOrigin(origin?: string): boolean {
 
 /** shareableLibraryURL formats a shareable URL for Web origins or a canonical morning:// URI on desktop internal origins. */
 export function shareableLibraryURL(
-  target: { id?: string; path?: string; kind?: string; view?: string; row?: string; hash?: string },
+  target: { id?: string; path?: string; kind?: string; view?: string; row?: string },
   origin?: string,
 ): string {
   const resolvedOrigin = resolveOrigin(origin);
-  const cleanHash = target.hash?.replace(/^#/, "") ?? "";
-  const hashSuffix = cleanHash ? `#${encodeURIComponent(cleanHash)}` : "";
   if (isInternalDesktopOrigin(resolvedOrigin)) {
     if (target.id) {
-      if (target.row && !hashSuffix) {
+      if (target.row) {
         return `morning://tables/${encodeURIComponent(target.id)}/rows/${encodeURIComponent(target.row)}`;
       }
-      if (target.view || hashSuffix) {
-        const params = new URLSearchParams({ nodeID: target.id });
-        if (target.view) params.set("view", target.view);
-        if (target.row) params.set("row", target.row);
-        return `morning://library?${params}${hashSuffix}`;
+      if (target.view) {
+        return `morning://library?${new URLSearchParams({ nodeID: target.id, view: target.view })}`;
       }
       return `morning://files/${encodeURIComponent(target.id)}`;
     }
-    return `morning://library?${new URLSearchParams({ path: target.path ?? "/" })}${hashSuffix}`;
+    return `morning://library?${new URLSearchParams({ path: target.path ?? "/" })}`;
   }
   const params = new URLSearchParams();
   if (target.id) {
@@ -174,7 +169,7 @@ export function shareableLibraryURL(
   }
   if (target.view) params.set("view", target.view);
   if (target.row) params.set("row", target.row);
-  return `${resolvedOrigin}/library?${params}${hashSuffix}`;
+  return `${resolvedOrigin}/library?${params}`;
 }
 
 /** shareableFileURL formats a Web /files/<id> URL or a canonical morning://uploads/<id> URI on desktop internal origins. */

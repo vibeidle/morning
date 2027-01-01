@@ -232,4 +232,38 @@ describe("morning design & router ESLint rules", () => {
     ].join("\n");
     expect(await lintRule(good, "web/src/components/common.tsx", ruleId)).toEqual([]);
   });
+
+  it("morning/no-raw-share-origin blocks concatenating location.origin with /library or /files/ while allowing safe URL usage and library.ts", async () => {
+    const ruleId = "morning/no-raw-share-origin";
+    const bad = [
+      "export function share(id: string) {",
+      "  const a = `${window.location.origin}/library?nodeID=${id}`;",
+      "  const b = `${location.origin}/files/${id}`;",
+      "  const c = `${globalThis.location.origin}/library`;",
+      "  const d = `${self.location.origin}/files/abc`;",
+      '  const e = window.location.origin + "/library?nodeID=" + id;',
+      '  const f = location.origin + "/files/" + id;',
+      "  const origin = window.location.origin;",
+      "  const g = `${origin}/library?path=%2FNotes`;",
+      "  return [a, b, c, d, e, f, g];",
+      "}",
+    ].join("\n");
+    const messages = await lintRule(bad, "web/src/pages/library.tsx", ruleId);
+    expect(messages.map((m) => m.line)).toEqual([2, 3, 4, 5, 6, 7, 9]);
+
+    const good = [
+      "export function ok(href: string, id: string) {",
+      "  const parsed = new URL(href, window.location.origin);",
+      "  const same = parsed.origin === window.location.origin;",
+      "  const webhook = `${window.location.origin}/api/v1/webhooks/${id}`;",
+      '  const local = ((location: { origin: string }) => `${location.origin}/library?nodeID=${id}`)({ origin: "https://example.com" });',
+      "  return { same, webhook, local };",
+      "}",
+    ].join("\n");
+    expect(await lintRule(good, "web/src/pages/library.tsx", ruleId)).toEqual([]);
+
+    expect(
+      await lintRule('export const u = (id: string) => `${window.location.origin}/files/${id}`;', "web/src/lib/library.ts", ruleId),
+    ).toEqual([]);
+  });
 });

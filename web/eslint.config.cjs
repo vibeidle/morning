@@ -430,6 +430,11 @@ module.exports = [
   },
   {
     files: ["web/src/**/*.{ts,tsx}"],
+    ignores: [...nonTestIgnores, "web/src/lib/library.ts"],
+    rules: { "morning/no-raw-share-origin": "error" },
+  },
+  {
+    files: ["web/src/**/*.{ts,tsx}"],
     ignores: nonTestIgnores,
     rules: {
       "morning/no-native-dialogs": "error",
