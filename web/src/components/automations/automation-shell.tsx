@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Activity, Bot, History, Inbox, ListChecks, Send, X } from "lucide-react";
 import {
+  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -29,6 +30,13 @@ import { workbenchText } from "@/locales/workbench";
 import { shellText } from "@/locales/library";
 
 export type AutomationWorkbenchView = "attention" | "outbox" | "bots" | "automations" | "runs" | "events";
+
+const WorkbenchOverlayContext = createContext<HTMLElement | null>(null);
+
+/** Returns the positioned workbench body element below PageHeader for full-workbench overlays (sibling to the subnav rail). */
+export function useWorkbenchOverlayHost(): HTMLElement | null {
+  return useContext(WorkbenchOverlayContext);
+}
 
 const SUBNAV_MEDIA_QUERY = "(min-width: 960px)";
 const SUBNAV_STORAGE_KEY = "morning-automation-workbench-subnav-open";
@@ -218,6 +226,7 @@ export function AutomationWorkbenchLayout({
     typeof window !== "undefined" ? Boolean(window.matchMedia?.(SUBNAV_MEDIA_QUERY).matches) : true,
   );
   const drawerRef = useRef<HTMLElement>(null);
+  const [overlayHost, setOverlayHost] = useState<HTMLDivElement | null>(null);
 
   const { data: me } = useQuery<Principal | null>({
     queryKey: ["me"],
@@ -433,6 +442,7 @@ export function AutomationWorkbenchLayout({
       />
 
       <div
+        ref={setOverlayHost}
         data-automation-body=""
         className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
       >
@@ -471,7 +481,9 @@ export function AutomationWorkbenchLayout({
           data-automation-library=""
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
         >
-          {children}
+          <WorkbenchOverlayContext.Provider value={overlayHost}>
+            {children}
+          </WorkbenchOverlayContext.Provider>
         </div>
       </div>
     </div>

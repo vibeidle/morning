@@ -288,4 +288,139 @@ func TestPreviewHistoryFullCoverageAndReadOnlyInvariants(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("M3 review regression: unresolved directOnly events are excluded from removed count, samples, and sort weight while known groups still count removed", func(t *testing.T) {
+		dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
+			ctx := t.Context()
+			ch, err := store.EnsureChannel(ctx, "test", "preview-m3")
+			if err != nil {
+				t.Fatal(err)
+			}
+			targets := model.NewSessionTargets()
+			epoch, seq := targets.BeginObservation(ch.ID)
+			targets.Observe(ch.ID, "known-grp", "g_known", "", true, epoch, seq)
+
+			chans := &filterTestChannels{sessionDecl: true}
+			svc := windowFixture(t, h, store, chans, nil, &recordingPublisher{})
+			svc.SetSessionTargets(targets)
+
+			rule, err := svc.Create(ctx, auth.LocalAdmin, model.AutomationChanges{
+				Name:         new("All To Direct"),
+				Trigger:      new("message"),
+				SessionRules: &[]model.SessionRules{{ChannelID: ch.ID, SessionIDs: []string{"cold", "known-grp"}}},
+				Action:       &model.AutomationAction{Kind: "script", Code: `export default () => ({})`},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			now := time.Now().UTC().Truncate(time.Second)
+			var evs []*model.EventLog
+			for i := range 21 {
+				ts := now.Add(-time.Duration(30-i) * time.Minute)
+				evs = append(evs, &model.EventLog{
+					ChannelID:   ch.ID,
+					Type:        model.MessageCreated,
+					SessionID:   "cold",
+					SessionName: "Cold Session",
+					MessageID:   fmt.Sprintf("cold-%d", i),
+					SenderID:    "u1",
+					Time:        ts,
+					AdmittedAt:  ts,
+				})
+			}
+			for i := range 3 {
+				ts := now.Add(-time.Duration(5-i) * time.Minute)
+				evs = append(evs, &model.EventLog{
+					ChannelID:   ch.ID,
+					Type:        model.MessageCreated,
+					SessionID:   "known-grp",
+					SessionName: "Known Group",
+					MessageID:   fmt.Sprintf("grp-%d", i),
+					SenderID:    "u2",
+					Time:        ts,
+					AdmittedAt:  ts,
+				})
+			}
+			if err := store.AppendEventBatch(ctx, evs); err != nil {
+				t.Fatal(err)
+			}
+
+			res, err := svc.PreviewHistory(ctx, auth.LocalAdmin, model.AutomationHistoryPreviewInput{
+				AutomationID:   rule.ID,
+				Trigger:        "message",
+				SessionRules:   []model.SessionRules{{ChannelID: ch.ID, SessionIDs: []string{"cold", "known-grp"}}},
+				MessageFilters: []model.MessageFilter{{DirectOnly: true}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Counts.Baseline != 24 || res.Counts.Proposed != 0 || res.DirectUnresolvedCount != 21 || res.Counts.Removed != 3 {
+				t.Fatalf("counts=%+v directUnresolved=%d, want baseline=24 proposed=0 directUnresolved=21 removed=3", res.Counts, res.DirectUnresolvedCount)
+			}
+			if len(res.BySession) != 2 {
+				t.Fatalf("BySession len = %d, want 2", len(res.BySession))
+			}
+			if res.BySession[0].SessionID != "known-grp" || res.BySession[0].Removed != 3 || res.BySession[0].DirectUnresolved {
+				t.Fatalf("BySession[0] = %+v, want known-grp removed=3", res.BySession[0])
+			}
+			if res.BySession[1].SessionID != "cold" || res.BySession[1].Baseline != 21 || res.BySession[1].Removed != 0 || !res.BySession[1].DirectUnresolved {
+				t.Fatalf("BySession[1] = %+v, want cold baseline=21 removed=0 directUnresolved=true", res.BySession[1])
+			}
+			if len(res.Samples.Removed) != 3 {
+				t.Fatalf("Samples.Removed len = %d, want 3 (known-grp only)", len(res.Samples.Removed))
+			}
+			for _, sm := range res.Samples.Removed {
+				if sm.SessionID != "known-grp" {
+					t.Fatalf("unresolved session %s leaked into Samples.Removed", sm.SessionID)
+				}
+			}
+			if chans.getMessageCnt.Load() != 0 || chans.getSessionCnt.Load() != 0 {
+				t.Fatalf("PreviewHistory issued RPCs")
+			}
+		})
+	})
+
+	t.Run("M6 review regression: samples sort by message Time DESC across scan pool before capping to 20", func(t *testing.T) {
+		dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
+			ctx := t.Context()
+			ch, err := store.EnsureChannel(ctx, "test", "preview-m6")
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc := windowFixture(t, h, store, emptyChannels{}, nil, &recordingPublisher{})
+			now := time.Now().UTC().Truncate(time.Second)
+
+			for i := range 21 {
+				msgTime := now.Add(-time.Duration(i+1) * time.Minute)
+				ev := &model.EventLog{
+					ChannelID:   ch.ID,
+					Type:        model.MessageCreated,
+					SessionID:   "room-ooo",
+					SessionName: "Out of Order Room",
+					MessageID:   fmt.Sprintf("msg-%d", i),
+					SenderID:    "u1",
+					Time:        msgTime,
+					AdmittedAt:  now,
+				}
+				if err := store.AppendEvent(ctx, ev); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			res, err := svc.PreviewHistory(ctx, auth.LocalAdmin, model.AutomationHistoryPreviewInput{
+				Trigger:      "message",
+				SessionRules: []model.SessionRules{{ChannelID: ch.ID, SessionIDs: []string{"room-ooo"}}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Samples.Added) != 20 {
+				t.Fatalf("Samples.Added len = %d, want 20", len(res.Samples.Added))
+			}
+			if res.Samples.Added[0].MessageID != "msg-0" || res.Samples.Added[19].MessageID != "msg-19" {
+				t.Fatalf("Samples.Added[0]=%s [19]=%s, want msg-0 .. msg-19", res.Samples.Added[0].MessageID, res.Samples.Added[19].MessageID)
+			}
+		})
+	})
 }

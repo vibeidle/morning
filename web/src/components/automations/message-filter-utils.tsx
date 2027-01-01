@@ -5,8 +5,8 @@ import { automationsText } from "@/locales/automations";
 
 export type MessageFilter = Schemas["http.MessageFilterReq"];
 
-export type SingleFilterTarget = "all" | "at" | "direct" | "either";
-export type GroupFilterTarget = "all" | "at" | "direct";
+export type SingleFilterTarget = "all" | "at" | "direct" | "either" | "at_and_direct";
+export type GroupFilterTarget = "all" | "at" | "direct" | "at_and_direct";
 
 export interface FilterGroupDraft {
   uid: string;
@@ -14,8 +14,6 @@ export interface FilterGroupDraft {
   contains: string[];
   prefixes: string[];
   ignorePrefixes: string[];
-  /** Preserves rare API-created filters where both mentionSelf and directOnly were true in one group. */
-  bothMeta?: boolean;
 }
 
 export interface SingleFilterDraft {
@@ -23,7 +21,6 @@ export interface SingleFilterDraft {
   contains: string[];
   prefixes: string[];
   ignorePrefixes: string[];
-  bothMeta?: boolean;
 }
 
 export type FilterEditorState =
@@ -88,15 +85,20 @@ export function isEitherPresetPair(filters: readonly MessageFilter[]): boolean {
 }
 
 function toGroupDraft(f: MessageFilter): FilterGroupDraft {
-  const bothMeta = Boolean(f.mentionSelf && f.directOnly);
-  const target: GroupFilterTarget = f.mentionSelf ? "at" : f.directOnly ? "direct" : "all";
+  const target: GroupFilterTarget =
+    f.mentionSelf && f.directOnly
+      ? "at_and_direct"
+      : f.mentionSelf
+        ? "at"
+        : f.directOnly
+          ? "direct"
+          : "all";
   return {
     uid: nextFilterGroupUid(),
     target,
     contains: [...(f.contains ?? [])],
     prefixes: [...(f.prefixes ?? [])],
     ignorePrefixes: [...(f.ignorePrefixes ?? [])],
-    ...(bothMeta ? { bothMeta: true } : {}),
   };
 }
 
@@ -124,7 +126,6 @@ export function deserializeMessageFilters(
         contains: g.contains,
         prefixes: g.prefixes,
         ignorePrefixes: g.ignorePrefixes,
-        ...(g.bothMeta ? { bothMeta: true } : {}),
       },
     };
   }
@@ -164,7 +165,7 @@ export function serializeMessageFilters(state: FilterEditorState): MessageFilter
         { directOnly: true, ...content },
       ];
     }
-    if (s.bothMeta && s.target === "at") {
+    if (s.target === "at_and_direct") {
       return [{ mentionSelf: true, directOnly: true, ...content }];
     }
     const hasContent = s.contains.length > 0 || s.prefixes.length > 0 || s.ignorePrefixes.length > 0;
@@ -180,7 +181,7 @@ export function serializeMessageFilters(state: FilterEditorState): MessageFilter
     ];
   }
   return state.groups.map((g) => ({
-    ...(g.bothMeta && g.target === "at"
+    ...(g.target === "at_and_direct"
       ? { mentionSelf: true, directOnly: true }
       : g.target === "at"
         ? { mentionSelf: true }
@@ -214,6 +215,8 @@ export function filterTargetLabel(target: SingleFilterTarget): string {
       return automationsText.filterTargetDirect;
     case "either":
       return automationsText.filterTargetEither;
+    case "at_and_direct":
+      return automationsText.filterTargetAtAndDirect;
   }
 }
 
@@ -227,6 +230,8 @@ export function filterTargetHint(target: SingleFilterTarget): string {
       return automationsText.filterTargetDirectHint;
     case "either":
       return automationsText.filterTargetEitherHint;
+    case "at_and_direct":
+      return automationsText.filterTargetAtAndDirectHint;
   }
 }
 
@@ -275,12 +280,10 @@ function badgesForFilterGroup(group: {
   contains: readonly string[];
   prefixes: readonly string[];
   ignorePrefixes: readonly string[];
-  bothMeta?: boolean;
 }): RenderBadgeItem[] {
   const out: RenderBadgeItem[] = [];
-  if (group.bothMeta && group.target === "at") {
-    out.push({ key: "at", value: automationsText.filterTargetAt });
-    out.push({ key: "direct", value: automationsText.filterTargetDirect });
+  if (group.target === "at_and_direct") {
+    out.push({ key: "at-and-direct", value: automationsText.filterTargetAtAndDirect });
   } else if (group.target !== "all") {
     out.push({ key: `t-${group.target}`, value: filterTargetLabel(group.target) });
   }

@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
 import { automationsText } from "@/locales/automations";
 import { formatMessage } from "@/locales/format-message";
@@ -17,6 +17,7 @@ export interface TagInputProps {
   maxItems: number;
   maxRunes: number;
   onError?: (message?: string) => void;
+  registerValidator?: (validate: (() => boolean) | null) => void;
   disabled?: boolean;
   className?: string;
 }
@@ -55,11 +56,41 @@ export function TagInput({
   maxItems,
   maxRunes,
   onError,
+  registerValidator,
   disabled = false,
   className,
 }: TagInputProps) {
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  const validateDraft = (raw: string): string | undefined => {
+    const normalized = preserveTrailingSpace ? raw.replace(/^\s+/, "") : raw.trim();
+    if (!normalized.trim()) return undefined;
+    if (value.some((item) => item.toLowerCase() === normalized.toLowerCase())) return undefined;
+    if (value.length >= maxItems) {
+      return formatMessage(automationsText.filterErrMaxItems, { max: maxItems });
+    }
+    if ([...normalized].length > maxRunes) {
+      return formatMessage(automationsText.filterErrMaxRunes, { max: maxRunes });
+    }
+    return undefined;
+  };
+
+  useEffect(() => {
+    if (!registerValidator) return;
+    const fn = () => {
+      const err = validateDraft(draftRef.current);
+      if (err) {
+        onError?.(err);
+        return false;
+      }
+      return true;
+    };
+    registerValidator(fn);
+    return () => registerValidator(null);
+  });
 
   const commit = (raw: string) => {
     const normalized = preserveTrailingSpace ? raw.replace(/^\s+/, "") : raw.trim();

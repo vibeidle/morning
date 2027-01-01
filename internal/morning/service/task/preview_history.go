@@ -348,6 +348,7 @@ func (s *Service) PreviewHistory(ctx context.Context, subject string, in model.A
 	}
 
 	var oldestTime, newestTime time.Time
+	var addedSamples, removedSamples, overlappedSamples []model.AutomationHistoryPreviewSample
 
 	for _, ev := range events {
 		evTime := ev.Time
@@ -403,7 +404,7 @@ func (s *Service) PreviewHistory(ctx context.Context, subject string, in model.A
 			result.Counts.Proposed++
 		}
 		added := !baselineMatched && proposedMatched
-		removed := baselineMatched && !proposedMatched
+		removed := baselineMatched && !proposedMatched && !directUnresolved
 		if added {
 			result.Counts.Added++
 		}
@@ -468,16 +469,35 @@ func (s *Service) PreviewHistory(ctx context.Context, subject string, in model.A
 				OverlappingAutomations: overlaps,
 			}
 		}
-		if added && len(result.Samples.Added) < previewMaxSamplesPerBucket {
-			result.Samples.Added = append(result.Samples.Added, makeSample())
+		if added {
+			addedSamples = append(addedSamples, makeSample())
 		}
-		if removed && len(result.Samples.Removed) < previewMaxSamplesPerBucket {
-			result.Samples.Removed = append(result.Samples.Removed, makeSample())
+		if removed {
+			removedSamples = append(removedSamples, makeSample())
 		}
-		if proposedMatched && len(overlaps) > 0 && len(result.Samples.Overlapped) < previewMaxSamplesPerBucket {
-			result.Samples.Overlapped = append(result.Samples.Overlapped, makeSample())
+		if proposedMatched && len(overlaps) > 0 {
+			overlappedSamples = append(overlappedSamples, makeSample())
 		}
 	}
+
+	sortAndCapSamples := func(list []model.AutomationHistoryPreviewSample) []model.AutomationHistoryPreviewSample {
+		if len(list) == 0 {
+			return []model.AutomationHistoryPreviewSample{}
+		}
+		slices.SortFunc(list, func(a, b model.AutomationHistoryPreviewSample) int {
+			if c := b.Time.Compare(a.Time); c != 0 {
+				return c
+			}
+			return cmp.Compare(b.Sequence, a.Sequence)
+		})
+		if len(list) > previewMaxSamplesPerBucket {
+			list = list[:previewMaxSamplesPerBucket]
+		}
+		return list
+	}
+	result.Samples.Added = sortAndCapSamples(addedSamples)
+	result.Samples.Removed = sortAndCapSamples(removedSamples)
+	result.Samples.Overlapped = sortAndCapSamples(overlappedSamples)
 
 	if !oldestTime.IsZero() {
 		t := oldestTime

@@ -1,13 +1,24 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { AutomationForm } from "@/components/automation-form";
+import { AutomationWorkbenchLayout } from "@/components/automations/automation-shell";
 import { AutomationTrialDrawer } from "@/components/automations/automation-trial-drawer";
 import { client, type Automation } from "@/lib/api";
 import { automationsText } from "@/locales/automations";
 import { chooseLocale } from "@/locales/locale-state";
 import { workbenchText } from "@/locales/workbench";
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children, className }: { children?: ReactNode; className?: string }) => (
+    <a href="#mock" className={className}>
+      {children}
+    </a>
+  ),
+  useRouter: () => undefined,
+}));
 
 beforeAll(() => {
   vi.stubGlobal(
@@ -302,4 +313,160 @@ it("displays active message filters and directOnly hint in AutomationTrialDrawer
   expect(activeFilters.textContent).toContain("退款");
   expect(activeFilters.textContent).toContain("/ask␣");
   expect(activeFilters.textContent).toContain(workbenchText.trialDirectOnlyHint);
+});
+
+it("M2 regression: blocks preview and save when a tag input has an over-limit draft and focuses the invalid input", async () => {
+  const postSpy = mockFormAPIs();
+  const onSubmit = vi.fn(async () => undefined);
+  const existing = makeTask({
+    enabled: true,
+    messageFilters: [{ mentionSelf: true }],
+  });
+  renderWithQuery(<AutomationForm task={existing} onSubmit={onSubmit} />);
+
+  const targetGroup = screen.getByRole("radiogroup", { name: automationsText.filterTargetLabel });
+  fireEvent.click(within(targetGroup).getByRole("radio", { name: automationsText.filterTargetAll }));
+
+  const containsInput = screen.getByLabelText(automationsText.filterContainsLabel) as HTMLInputElement;
+  fireEvent.change(containsInput, { target: { value: "报".repeat(129) } });
+  fireEvent.keyDown(containsInput, { key: "Enter" });
+  expect(containsInput.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getAllByText("每项最多 128 个字").length).toBeGreaterThanOrEqual(1);
+
+  fireEvent.click(screen.getByRole("button", { name: automationsText.previewHistoryBtn }));
+  expect(postSpy).not.toHaveBeenCalled();
+  expect(document.querySelector("[data-history-preview]")).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(containsInput));
+
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(automationsText.save) }));
+  expect(onSubmit).not.toHaveBeenCalled();
+  await waitFor(() => expect(document.activeElement).toBe(containsInput));
+
+  fireEvent.change(containsInput, { target: { value: "报价" } });
+  fireEvent.keyDown(containsInput, { key: "Enter" });
+  expect(containsInput.getAttribute("aria-invalid")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(automationsText.save) }));
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+  expect(onSubmit).toHaveBeenCalledWith({ messageFilters: [{ contains: ["报价"] }] });
+});
+
+it("M3/M4/M5 regressions: renders directUnresolved label when baseline>0, portals drawer to workbench body above subnav, and blocks window switch on invalid draft", async () => {
+  const postSpy = mockFormAPIs(() =>
+    ok({
+      scannedCount: 21,
+      truncated: false,
+      oldestTime: "2026-12-27T08:00:00+08:00",
+      newestTime: "2027-01-02T01:30:00+08:00",
+      evaluatedAsEnabled: true,
+      baselineEnabled: true,
+      botDisabled: false,
+      hasContentFilters: false,
+      directUnresolvedCount: 21,
+      counts: { baseline: 21, proposed: 0, added: 0, removed: 0, unchanged: 0, overlapped: 0 },
+      totalAffectedSessions: 1,
+      bySession: [
+        {
+          channelID: "ch_1",
+          channelName: "acme_support_bot",
+          sessionID: "cold",
+          sessionName: "Cold Session",
+          baseline: 21,
+          proposed: 0,
+          added: 0,
+          removed: 0,
+          overlapped: 0,
+          directUnresolved: true,
+        },
+      ],
+      samples: { added: [], removed: [], overlapped: [] },
+    }),
+  );
+
+  renderWithQuery(
+    <AutomationWorkbenchLayout activeView="automations" mode="create" headerTitle="编辑规则">
+      <AutomationForm
+        task={makeTask({
+          messageFilters: [{ mentionSelf: true }, { directOnly: true }],
+        })}
+        onSubmit={vi.fn(async () => undefined)}
+      />
+    </AutomationWorkbenchLayout>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: automationsText.previewHistoryBtn }));
+  const drawer = await screen.findByRole("dialog", { name: automationsText.previewHistoryTitle });
+
+  const workbenchBody = document.querySelector("[data-automation-body]") as HTMLElement;
+  const workbenchLibrary = document.querySelector("[data-automation-library]") as HTMLElement;
+  const backdrop = document.querySelector("[data-history-preview-backdrop]") as HTMLElement;
+  expect(drawer.parentElement).toBe(workbenchBody);
+  expect(backdrop.parentElement).toBe(workbenchBody);
+  expect(workbenchLibrary.contains(drawer)).toBe(false);
+
+  expect(within(drawer).getByText(/acme_support_bot · 未计入命中/)).toBeTruthy();
+  expect(within(drawer).getByText(automationsText.previewHistoryUnknownTypeBadge)).toBeTruthy();
+  expect(postSpy).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(screen.getByRole("button", { name: automationsText.filterAddOrGroup }));
+  const win24 = within(drawer).getByRole("radio", { name: automationsText.previewHistoryWindow24h });
+  const win7d = within(drawer).getByRole("radio", { name: automationsText.previewHistoryWindow7d });
+  fireEvent.click(win24);
+  expect(postSpy).toHaveBeenCalledTimes(1);
+  expect(win7d.getAttribute("aria-checked")).toBe("true");
+  expect(win24.getAttribute("aria-checked")).toBe("false");
+
+  fireEvent.click(screen.getByRole("button", { name: "删除条件组 3" }));
+  expect(win7d.getAttribute("aria-checked")).toBe("true");
+
+  fireEvent.click(backdrop);
+  expect(document.querySelector("[data-history-preview]")).toBeNull();
+  expect(screen.getByLabelText(new RegExp(automationsText.name))).toBeTruthy();
+});
+
+it("M7 & no-false-dirty regression: displays compound mentionSelf+directOnly explicitly and keeps clicking active target idempotent without dirtying form", async () => {
+  mockFormAPIs();
+  const onSubmit = vi.fn(async () => undefined);
+  const onDirtyChange = vi.fn();
+
+  const compoundTask = makeTask({
+    messageFilters: [{ mentionSelf: true, directOnly: true, contains: ["退款"] }],
+  });
+  renderWithQuery(
+    <AutomationForm task={compoundTask} onDirtyChange={onDirtyChange} onSubmit={onSubmit} />,
+  );
+
+  const targetGroup = screen.getByRole("radiogroup", { name: automationsText.filterTargetLabel });
+  const compoundRadio = within(targetGroup).getByRole("radio", {
+    name: automationsText.filterTargetAtAndDirect,
+  });
+  expect(compoundRadio.getAttribute("aria-checked")).toBe("true");
+  expect(
+    within(targetGroup).getByRole("radio", { name: automationsText.filterTargetAt }).getAttribute("aria-checked"),
+  ).toBe("false");
+
+  onDirtyChange.mockClear();
+  fireEvent.click(compoundRadio);
+  expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+
+  fireEvent.change(screen.getByLabelText(new RegExp(automationsText.name)), {
+    target: { value: "客户群退款分诊 v2" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(automationsText.save) }));
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+  expect(onSubmit).toHaveBeenCalledWith({ name: "客户群退款分诊 v2" });
+
+  cleanup();
+  const normalDirty = vi.fn();
+  renderWithQuery(
+    <AutomationForm
+      task={makeTask({ messageFilters: [{ mentionSelf: true }] })}
+      onDirtyChange={normalDirty}
+      onSubmit={vi.fn(async () => undefined)}
+    />,
+  );
+  const normalGroup = screen.getByRole("radiogroup", { name: automationsText.filterTargetLabel });
+  expect(within(normalGroup).queryByRole("radio", { name: automationsText.filterTargetAtAndDirect })).toBeNull();
+  normalDirty.mockClear();
+  fireEvent.click(within(normalGroup).getByRole("radio", { name: automationsText.filterTargetAt }));
+  expect(normalDirty).not.toHaveBeenCalledWith(true);
 });

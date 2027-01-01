@@ -291,7 +291,9 @@ func (s *Service) resolveDirectForAdmission(ctx context.Context, automation mode
 	}
 	state := model.DirectStateUnresolved
 	if sessErr == nil && declared {
-		if sess.GroupID == "" && sess.ContactID != "" {
+		if s.sessionTargets != nil {
+			state, _ = resolveSessionDirectState(s.sessionTargets, ev.ChannelID, ev.SessionID)
+		} else if sess.GroupID == "" && sess.ContactID != "" {
 			state = model.DirectStateDirect
 		} else if sess.GroupID != "" {
 			state = model.DirectStateNotDirect
@@ -395,9 +397,13 @@ func (s *Service) assignMessageWithAutomations(ctx context.Context, ev model.Eve
 				frozen.SenderIdentityURI = baseInput.SenderIdentityURI
 				frozen.IsSelf = baseInput.IsSelf
 				frozen.IsMentionSelf = baseInput.IsMentionSelf
-				filters, err := automation.MessageFilters.Decode[[]model.MessageFilter]()
-				if err != nil {
-					return nil, err
+				filters := evalRes.Filters
+				if filters == nil {
+					var decErr error
+					filters, decErr = automation.MessageFilters.Decode[[]model.MessageFilter]()
+					if decErr != nil {
+						return nil, decErr
+					}
 				}
 				stage2Input := baseInput
 				stage2Input.Content = frozen.Content

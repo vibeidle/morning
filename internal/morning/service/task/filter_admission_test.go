@@ -410,4 +410,96 @@ func TestTwoStageFilterAdmissionM1M2M3R1R2(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("M1 review regression: stale direct GetSessionReadOnly overridden by newer group observation does not admit directOnly rule", func(t *testing.T) {
+		dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
+			ctx := t.Context()
+			chID := retryChannel(t, store, "m1-arb")
+			targets := model.NewSessionTargets()
+			t0 := time.Date(2027, 1, 1, 14, 0, 0, 0, time.UTC)
+
+			raceChans := &staleSessionRaceChannels{
+				targets: targets,
+				msg: model.Message{
+					ID:        "msg-race",
+					ChannelID: chID,
+					SessionID: "room-race",
+					SenderID:  "u1",
+					Type:      "text",
+					Content:   "hello",
+					Time:      t0,
+				},
+			}
+			svc := windowFixture(t, h, store, raceChans, nil, &recordingPublisher{})
+			svc.SetSessionTargets(targets)
+			if err := store.InitializeEventConsumer(ctx, "tasks"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.Create(ctx, auth.LocalAdmin, model.AutomationChanges{
+				Name:           new("Direct Only Race"),
+				Trigger:        new("message"),
+				SessionRules:   &[]model.SessionRules{{ChannelID: chID, SessionIDs: []string{"room-race"}}},
+				MessageFilters: &[]model.MessageFilter{{DirectOnly: true}},
+				Action:         &model.AutomationAction{Kind: "script", Code: `export default () => ({ ok: true })`},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			ev := &model.EventLog{
+				ChannelID: chID,
+				Type:      model.MessageCreated,
+				SessionID: "room-race",
+				MessageID: "msg-race",
+				SenderID:  "u1",
+				Time:      t0,
+			}
+			if err := store.AppendEvent(ctx, ev); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.scanEvents(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			snap := targets.Lookup(chID, "room-race")
+			if snap.State != model.SessionTargetResolved || snap.GroupID != "g1" || snap.ContactID != "" {
+				t.Fatalf("targets.Lookup = %+v, want GroupID=g1 ContactID=\"\"", snap)
+			}
+			if got := raceChans.getSessionCnt.Load(); got != 1 {
+				t.Fatalf("GetSessionReadOnly calls = %d, want 1", got)
+			}
+			if got := raceChans.getMessageCnt.Load(); got != 0 {
+				t.Fatalf("GetMessage calls = %d, want 0", got)
+			}
+			rows, err := store.EventExecutionResults(ctx, chID, ev.Sequence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 0 {
+				t.Fatalf("event_executions = %+v, want 0 rows", rows)
+			}
+		})
+	})
+}
+
+type staleSessionRaceChannels struct {
+	emptyChannels
+	targets       *model.SessionTargets
+	msg           model.Message
+	getMessageCnt atomic.Int32
+	getSessionCnt atomic.Int32
+}
+
+func (c *staleSessionRaceChannels) GetMessage(_ context.Context, _ base.ChannelID, _, _ string) (model.Message, error) {
+	c.getMessageCnt.Add(1)
+	return c.msg, nil
+}
+
+func (c *staleSessionRaceChannels) GetSessionReadOnly(_ context.Context, chID base.ChannelID, sessionID string) (model.Session, bool, error) {
+	c.getSessionCnt.Add(1)
+	staleEpoch, staleSeq := c.targets.BeginObservation(chID)
+	newerEpoch, newerSeq := c.targets.BeginObservation(chID)
+	c.targets.Observe(chID, sessionID, "g1", "", true, newerEpoch, newerSeq)
+	staleResp := model.Session{ID: sessionID, ChannelID: chID, ContactID: "alice"}
+	c.targets.Observe(chID, staleResp.ID, staleResp.GroupID, staleResp.ContactID, true, staleEpoch, staleSeq)
+	return staleResp, true, nil
 }

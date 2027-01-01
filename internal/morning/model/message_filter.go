@@ -167,6 +167,10 @@ func MatchesMessageMetadataFilters(filters []MessageFilter, m MessageInput, dire
 	return false
 }
 
+func matchedPrefixRuneLen(p string) int {
+	return utf8.RuneCountInString(strings.ToLower(strings.TrimLeftFunc(p, unicode.IsSpace)))
+}
+
 func matchesFilterContent(f MessageFilter, content string) (bool, string) {
 	if len(f.IgnorePrefixes) > 0 || len(f.Prefixes) > 0 {
 		trimmedLeftLower := strings.ToLower(strings.TrimLeftFunc(content, unicode.IsSpace))
@@ -181,11 +185,14 @@ func matchesFilterContent(f MessageFilter, content string) (bool, string) {
 		}
 		if len(f.Prefixes) > 0 {
 			best := ""
+			bestRunes := 0
 			for _, p := range f.Prefixes {
 				norm := strings.ToLower(strings.TrimLeftFunc(p, unicode.IsSpace))
 				if norm != "" && strings.HasPrefix(trimmedLeftLower, norm) {
-					if len(p) > len(best) {
+					r := utf8.RuneCountInString(norm)
+					if r > bestRunes {
 						best = p
+						bestRunes = r
 					}
 				}
 			}
@@ -214,10 +221,12 @@ func matchesAnyContains(terms []string, content string) bool {
 }
 
 // MatchMessageFilters evaluates both Stage 1 metadata and Stage 2 content conditions.
-// It returns all matching OR entry indices and the longest matched configured prefix string across matching entries.
+// It returns all matching OR entry indices and the longest matched configured prefix string across matching entries,
+// comparing matched prefix lengths by lowercased rune count rather than UTF-8 byte length.
 func MatchMessageFilters(filters []MessageFilter, m MessageInput, directState DirectState) ([]int, string) {
 	matches := []int{}
 	bestPrefix := ""
+	bestRunes := 0
 	for i, filter := range filters {
 		if !matchesFilterMetadata(filter, m, directState) {
 			continue
@@ -227,8 +236,9 @@ func MatchMessageFilters(filters []MessageFilter, m MessageInput, directState Di
 			continue
 		}
 		matches = append(matches, i)
-		if len(prefix) > len(bestPrefix) {
+		if r := matchedPrefixRuneLen(prefix); r > bestRunes {
 			bestPrefix = prefix
+			bestRunes = r
 		}
 	}
 	return matches, bestPrefix

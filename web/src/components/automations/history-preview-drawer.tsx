@@ -1,6 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
 import { ChevronRight, History, Info, RotateCw, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useWorkbenchOverlayHost } from "@/components/automations/automation-shell";
 import { SegmentedControl } from "@/components/automations/guided-form";
 import { FILTER_BADGE_CLASS } from "@/components/automations/message-filter-utils";
 import { Button } from "@/components/ui/button";
@@ -77,6 +79,7 @@ export function HistoryPreviewDrawer({
 }: HistoryPreviewDrawerProps) {
   const locale = useLocale();
   const zh = locale === "zh-Hans";
+  const overlayHost = useWorkbenchOverlayHost();
   const [lookback, setLookback] = useState<LookbackWindow>("168");
   const [tab, setTab] = useState<PreviewTab>("sessions");
   const [sampleKind, setSampleKind] = useState<SampleKind>("added");
@@ -84,6 +87,7 @@ export function HistoryPreviewDrawer({
   const [result, setResult] = useState<PreviewHistoryResp | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [scannedSignature, setScannedSignature] = useState<string | null>(null);
+  const [scannedLookback, setScannedLookback] = useState<LookbackWindow | null>(null);
 
   const reqSeqRef = useRef(0);
   const openRef = useRef(open);
@@ -91,7 +95,15 @@ export function HistoryPreviewDrawer({
   const wasOpenRef = useRef(false);
 
   const previewMutation = useMutation({
-    mutationFn: async ({ body, seq }: { body: PreviewHistoryReq; seq: number; sig: string }) => {
+    mutationFn: async ({
+      body,
+      seq,
+    }: {
+      body: PreviewHistoryReq;
+      seq: number;
+      sig: string;
+      windowHours: LookbackWindow;
+    }) => {
       const resp = await unwrap<PreviewHistoryResp>(
         client.POST("/api/v1/automations/preview-history", { body }),
       );
@@ -102,6 +114,7 @@ export function HistoryPreviewDrawer({
       setResult(resp);
       setErrorText(null);
       setScannedSignature(vars.sig);
+      setScannedLookback(vars.windowHours);
       setOpenSampleKey("");
     },
     onError: (err, vars) => {
@@ -111,13 +124,19 @@ export function HistoryPreviewDrawer({
   });
 
   const runScan = useCallback(
-    (windowHours: LookbackWindow) => {
+    (windowHours: LookbackWindow): boolean => {
       const body = buildRequest(Number(windowHours));
-      if (!body) return;
+      if (!body) return false;
       const seq = ++reqSeqRef.current;
       setErrorText(null);
       setOpenSampleKey("");
-      previewMutation.mutate({ body: { ...body, scanLimit: SCAN_LIMIT }, seq, sig: draftSignature });
+      previewMutation.mutate({
+        body: { ...body, scanLimit: SCAN_LIMIT },
+        seq,
+        sig: draftSignature,
+        windowHours,
+      });
+      return true;
     },
     [buildRequest, draftSignature, previewMutation],
   );
@@ -150,7 +169,11 @@ export function HistoryPreviewDrawer({
   if (!open) return null;
 
   const isLoading = previewMutation.isPending;
-  const stale = Boolean(result && scannedSignature !== null && scannedSignature !== draftSignature);
+  const stale = Boolean(
+    result &&
+      ((scannedSignature !== null && scannedSignature !== draftSignature) ||
+        (scannedLookback !== null && scannedLookback !== lookback)),
+  );
 
   const notes: string[] = [];
   if (result) {
@@ -184,7 +207,7 @@ export function HistoryPreviewDrawer({
         : (result.samples.overlapped ?? [])
     : [];
 
-  return (
+  const content = (
     <>
       <div
         aria-hidden="true"
@@ -196,7 +219,7 @@ export function HistoryPreviewDrawer({
         role="dialog"
         aria-label={automationsText.previewHistoryTitle}
         data-history-preview=""
-        className="absolute inset-y-0 right-0 z-20 flex w-full flex-col border-l border-border bg-background shadow-peek docked:w-[min(var(--peek-width),calc(100vw-2rem))]"
+        className="absolute inset-y-0 right-0 z-20 flex w-full flex-col border-l border-border bg-background shadow-peek docked:w-[min(var(--peek-width),100%)]"
       >
         <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border-subtle pr-3 pl-5">
           <History className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -223,8 +246,9 @@ export function HistoryPreviewDrawer({
               ariaLabel={automationsText.previewHistoryWindowAria}
               value={lookback}
               onChange={(next) => {
-                setLookback(next);
-                runScan(next);
+                if (runScan(next)) {
+                  setLookback(next);
+                }
               }}
               options={[
                 { value: "24", label: automationsText.previewHistoryWindow24h },
@@ -423,7 +447,7 @@ export function HistoryPreviewDrawer({
                               ...(row.overlapped > 0
                                 ? [formatMessage(automationsText.previewHistorySessionOverlap, { count: row.overlapped })]
                                 : []),
-                              ...(row.directUnresolved && row.proposed === 0 && row.baseline === 0
+                              ...(row.directUnresolved
                                 ? [automationsText.previewHistorySessionNotCounted]
                                 : []),
                             ];
@@ -627,4 +651,6 @@ export function HistoryPreviewDrawer({
       </aside>
     </>
   );
+
+  return overlayHost ? createPortal(content, overlayHost) : content;
 }

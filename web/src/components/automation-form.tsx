@@ -1118,6 +1118,8 @@ export function AutomationForm({
   const [picking, setPicking] = useState<"allow" | "deny">();
   const [errors, setErrors] = useState<Partial<Record<FieldErrorKey, () => string>>>({});
   const [tagErrors, setTagErrors] = useState<Record<string, string | undefined>>({});
+  const tagErrorsRef = useRef<Record<string, string | undefined>>({});
+  const tagValidatorsRef = useRef<Map<string, () => boolean>>(new Map());
   const [showFilterErrors, setShowFilterErrors] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const previewBtnRef = useRef<HTMLButtonElement>(null);
@@ -1143,7 +1145,15 @@ export function AutomationForm({
     onTriggerChange?.(s.trigger, false);
   }, [s.trigger, onTriggerChange]);
 
-  const dirty = JSON.stringify(s) !== JSON.stringify(baseline);
+  const semanticSnapshot = (state: FormState) =>
+    JSON.stringify({
+      ...state,
+      filterEditor: {
+        filters: serializeMessageFilters(state.filterEditor),
+        hasEmptyGroup: state.trigger === "message" && filterEditorHasEmptyGroup(state.filterEditor),
+      },
+    });
+  const dirty = semanticSnapshot(s) !== semanticSnapshot(baseline);
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
@@ -1370,6 +1380,7 @@ export function AutomationForm({
     if (nextTrigger !== "message") {
       setPreviewOpen(false);
       setShowFilterErrors(false);
+      tagErrorsRef.current = {};
       setTagErrors({});
     }
     setErrors((prev) => ({
@@ -1392,12 +1403,20 @@ export function AutomationForm({
   const updateSingleFilter = (patch: Partial<{ target: SingleFilterTarget; contains: string[]; prefixes: string[]; ignorePrefixes: string[] }>) => {
     setFilterEditor((prev) => {
       if (prev.mode !== "single") return prev;
+      if (
+        patch.target !== undefined &&
+        patch.target === prev.single.target &&
+        patch.contains === undefined &&
+        patch.prefixes === undefined &&
+        patch.ignorePrefixes === undefined
+      ) {
+        return prev;
+      }
       return {
         mode: "single",
         single: {
           ...prev.single,
           ...patch,
-          ...(patch.target !== undefined ? { bothMeta: false } : {}),
         },
       };
     });
@@ -1406,14 +1425,22 @@ export function AutomationForm({
   const updateGroupFilter = (uid: string, patch: Partial<{ target: GroupFilterTarget; contains: string[]; prefixes: string[]; ignorePrefixes: string[] }>) => {
     setFilterEditor((prev) => {
       if (prev.mode !== "multi") return prev;
-      return {
-        mode: "multi",
-        groups: prev.groups.map((g) =>
-          g.uid === uid
-            ? { ...g, ...patch, ...(patch.target !== undefined ? { bothMeta: false } : {}) }
-            : g,
-        ),
-      };
+      let changed = false;
+      const groups = prev.groups.map((g) => {
+        if (g.uid !== uid) return g;
+        if (
+          patch.target !== undefined &&
+          patch.target === g.target &&
+          patch.contains === undefined &&
+          patch.prefixes === undefined &&
+          patch.ignorePrefixes === undefined
+        ) {
+          return g;
+        }
+        changed = true;
+        return { ...g, ...patch };
+      });
+      return changed ? { mode: "multi", groups } : prev;
     });
   };
 
@@ -1440,7 +1467,6 @@ export function AutomationForm({
                 contains: [...b.contains],
                 prefixes: [...b.prefixes],
                 ignorePrefixes: [...b.ignorePrefixes],
-                ...(b.bothMeta ? { bothMeta: true } : {}),
               },
             ];
       return { mode: "multi", groups: [...baseGroups, createBlankGroup()] };
@@ -1448,6 +1474,31 @@ export function AutomationForm({
   };
 
   const removeOrFilterGroup = (uid: string) => {
+    const pruneKeys = [`${uid}:contains`, `${uid}:prefixes`, `${uid}:ignorePrefixes`];
+    const nextRef = { ...tagErrorsRef.current };
+    for (const k of pruneKeys) {
+      delete nextRef[k];
+      tagValidatorsRef.current.delete(k);
+    }
+    if (s.filterEditor.mode === "multi") {
+      const rest = s.filterEditor.groups.filter((g) => g.uid !== uid);
+      if (rest.length === 1) {
+        const only = rest[0];
+        const remap: Record<string, string | undefined> = {};
+        for (const field of ["contains", "prefixes", "ignorePrefixes"] as const) {
+          const prevErr = nextRef[`${only.uid}:${field}`];
+          if (prevErr) remap[`single:${field}`] = prevErr;
+        }
+        tagErrorsRef.current = remap;
+        setTagErrors(remap);
+      } else {
+        tagErrorsRef.current = nextRef;
+        setTagErrors(nextRef);
+      }
+    } else {
+      tagErrorsRef.current = nextRef;
+      setTagErrors(nextRef);
+    }
     setFilterEditor((prev) => {
       if (prev.mode !== "multi") return prev;
       const rest = prev.groups.filter((g) => g.uid !== uid);
@@ -1460,7 +1511,6 @@ export function AutomationForm({
             contains: [...only.contains],
             prefixes: [...only.prefixes],
             ignorePrefixes: [...only.ignorePrefixes],
-            ...(only.bothMeta ? { bothMeta: true } : {}),
           },
         };
       }
@@ -1468,9 +1518,58 @@ export function AutomationForm({
     });
   };
 
-  const setTagFieldError = (key: string, msg?: string) => {
-    setTagErrors((prev) => (prev[key] === msg ? prev : { ...prev, [key]: msg }));
-  };
+  const setTagFieldError = useCallback((key: string, msg?: string) => {
+    if (tagErrorsRef.current[key] === msg) return;
+    const next = { ...tagErrorsRef.current, [key]: msg };
+    if (!msg) delete next[key];
+    tagErrorsRef.current = next;
+    setTagErrors(next);
+  }, []);
+
+  const registerTagValidator = useCallback((key: string, fn: (() => boolean) | null) => {
+    if (fn) {
+      tagValidatorsRef.current.set(key, fn);
+    } else {
+      tagValidatorsRef.current.delete(key);
+    }
+  }, []);
+
+  const visibleTagKeys = useCallback((state: FormState): string[] => {
+    if (state.trigger !== "message") return [];
+    if (state.filterEditor.mode === "single") {
+      return ["single:contains", "single:prefixes", "single:ignorePrefixes"];
+    }
+    return state.filterEditor.groups.flatMap((g) => [
+      `${g.uid}:contains`,
+      `${g.uid}:prefixes`,
+      `${g.uid}:ignorePrefixes`,
+    ]);
+  }, []);
+
+  const collectVisibleTagErrorFieldKeys = useCallback(
+    (state: FormState): string[] => {
+      const keys = visibleTagKeys(state);
+      const invalid: string[] = [];
+      for (const key of keys) {
+        const validator = tagValidatorsRef.current.get(key);
+        const valid = validator ? validator() : true;
+        if (!valid || Boolean(tagErrorsRef.current[key])) {
+          invalid.push(`filter:${key}`);
+        }
+      }
+      return invalid;
+    },
+    [visibleTagKeys],
+  );
+
+  const activeVisibleTagErrorMessages = useMemo(() => {
+    const msgs: string[] = [];
+    for (const key of visibleTagKeys(s)) {
+      const msg = tagErrors[key];
+      if (msg) msgs.push(msg);
+    }
+    return msgs;
+  }, [s, tagErrors, visibleTagKeys]);
 
   const focusFirstInvalidInRoot = useCallback((keys: string[]) => {
     const form = formRootRef.current?.querySelector<HTMLFormElement>("form") ?? null;
@@ -1493,13 +1592,14 @@ export function AutomationForm({
     (lookbackHours: number): PreviewHistoryReq | null => {
       const hasSessions = s.sessionRules.some((r) => Boolean(r.channelID));
       const hasEmpty = filterEditorHasEmptyGroup(s.filterEditor);
-      if (!hasSessions || hasEmpty) {
+      const tagErrFieldKeys = collectVisibleTagErrorFieldKeys(s);
+      if (!hasSessions || hasEmpty || tagErrFieldKeys.length > 0) {
         if (hasEmpty) setShowFilterErrors(true);
         const errs: Partial<Record<FieldErrorKey, () => string>> = {};
         if (!hasSessions) errs.sessionRules = () => automationsText.chooseAtLeastOneChannel;
         if (hasEmpty) errs.messageFilters = () => automationsText.filterEmptyGroupFooterError;
         setErrors((prev) => ({ ...prev, ...errs }));
-        focusFirstInvalidInRoot(Object.keys(errs));
+        focusFirstInvalidInRoot([...Object.keys(errs), ...tagErrFieldKeys]);
         return null;
       }
       return {
@@ -1512,7 +1612,12 @@ export function AutomationForm({
         lookbackHours,
       };
     },
-    [baselineTask?.id, s.botID, s.sessionRules, s.allow, s.deny, s.filterEditor, focusFirstInvalidInRoot],
+    [
+      baselineTask?.id,
+      s,
+      collectVisibleTagErrorFieldKeys,
+      focusFirstInvalidInRoot,
+    ],
   );
 
   const handleOpenPreview = () => {
@@ -1708,8 +1813,9 @@ export function AutomationForm({
     if (showMCPSection && mcpErrorsByServerID.size > 0) {
       setMcpValidationTriggered(true);
     }
-    if (Object.keys(found).length) {
-      focusFields(form, Object.keys(found), schemaProblems);
+    const tagErrFieldKeys = collectVisibleTagErrorFieldKeys(s);
+    if (Object.keys(found).length || tagErrFieldKeys.length > 0) {
+      focusFields(form, [...Object.keys(found), ...tagErrFieldKeys], schemaProblems);
       return;
     }
     if (showMCPSection && mcpErrorsByServerID.size > 0) {
@@ -1883,9 +1989,12 @@ export function AutomationForm({
   })();
 
   const hasEmptyFilterGroup = s.trigger === "message" && filterEditorHasEmptyGroup(s.filterEditor);
+  const hasVisibleTagError = activeVisibleTagErrorMessages.length > 0;
   const step1Done = Boolean(s.name.trim());
   const step2Done = (() => {
-    if (s.trigger === "message") return s.sessionRules.filter((r) => r.channelID).length > 0 && !hasEmptyFilterGroup;
+    if (s.trigger === "message") {
+      return s.sessionRules.filter((r) => r.channelID).length > 0 && !hasEmptyFilterGroup && !hasVisibleTagError;
+    }
     if (s.trigger === "cron") return isValidFiveFieldCron(s.cron);
     if (s.trigger === "interval") {
       return (
@@ -1907,6 +2016,9 @@ export function AutomationForm({
   const [st1, st2, st3, st4] = computeStepStatuses([step1Done, step2Done, step3Done, true]);
 
   const footerSummary = (() => {
+    if (hasVisibleTagError) {
+      return { text: activeVisibleTagErrorMessages[0], isError: true };
+    }
     if (showFilterErrors && hasEmptyFilterGroup) {
       return { text: automationsText.filterEmptyGroupFooterError, isError: true };
     }
@@ -2273,6 +2385,9 @@ export function AutomationForm({
                           { value: "at", label: automationsText.filterTargetAt },
                           { value: "direct", label: automationsText.filterTargetDirect },
                           { value: "either", label: automationsText.filterTargetEither },
+                          ...(s.filterEditor.mode === "single" && s.filterEditor.single.target === "at_and_direct"
+                            ? [{ value: "at_and_direct" as const, label: automationsText.filterTargetAtAndDirect }]
+                            : []),
                         ]}
                       />
                     )}
@@ -2306,7 +2421,7 @@ export function AutomationForm({
                     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
                       <Field
                         label={automationsText.filterContainsLabel}
-                        fieldKey="contains"
+                        fieldKey="filter:single:contains"
                         hint={automationsText.filterContainsHint}
                         error={tagErrors["single:contains"]}
                       >
@@ -2320,13 +2435,14 @@ export function AutomationForm({
                             maxItems={20}
                             maxRunes={128}
                             onError={(msg) => setTagFieldError("single:contains", msg)}
+                            registerValidator={(fn) => registerTagValidator("single:contains", fn)}
                           />
                         )}
                       </Field>
                       <FormRow cols={2}>
                         <Field
                           label={automationsText.filterPrefixesLabel}
-                          fieldKey="prefixes"
+                          fieldKey="filter:single:prefixes"
                           hint={automationsText.filterPrefixesHint}
                           error={tagErrors["single:prefixes"]}
                         >
@@ -2342,12 +2458,13 @@ export function AutomationForm({
                               maxItems={10}
                               maxRunes={64}
                               onError={(msg) => setTagFieldError("single:prefixes", msg)}
+                              registerValidator={(fn) => registerTagValidator("single:prefixes", fn)}
                             />
                           )}
                         </Field>
                         <Field
                           label={automationsText.filterIgnorePrefixesLabel}
-                          fieldKey="ignorePrefixes"
+                          fieldKey="filter:single:ignorePrefixes"
                           hint={automationsText.filterIgnorePrefixesHint}
                           error={tagErrors["single:ignorePrefixes"]}
                         >
@@ -2363,6 +2480,7 @@ export function AutomationForm({
                               maxItems={10}
                               maxRunes={64}
                               onError={(msg) => setTagFieldError("single:ignorePrefixes", msg)}
+                              registerValidator={(fn) => registerTagValidator("single:ignorePrefixes", fn)}
                             />
                           )}
                         </Field>
@@ -2430,6 +2548,9 @@ export function AutomationForm({
                                       { value: "all", label: automationsText.filterTargetAll },
                                       { value: "at", label: automationsText.filterTargetAt },
                                       { value: "direct", label: automationsText.filterTargetDirect },
+                                      ...(group.target === "at_and_direct"
+                                        ? [{ value: "at_and_direct" as const, label: automationsText.filterTargetAtAndDirect }]
+                                        : []),
                                     ]}
                                   />
                                 )}
@@ -2437,6 +2558,7 @@ export function AutomationForm({
 
                               <Field
                                 label={automationsText.filterContainsLabel}
+                                fieldKey={`filter:${group.uid}:contains`}
                                 hint={automationsText.filterContainsHint}
                                 error={tagErrors[`${group.uid}:contains`]}
                               >
@@ -2450,6 +2572,7 @@ export function AutomationForm({
                                     maxItems={20}
                                     maxRunes={128}
                                     onError={(msg) => setTagFieldError(`${group.uid}:contains`, msg)}
+                                    registerValidator={(fn) => registerTagValidator(`${group.uid}:contains`, fn)}
                                   />
                                 )}
                               </Field>
@@ -2457,6 +2580,7 @@ export function AutomationForm({
                               <FormRow cols={2}>
                                 <Field
                                   label={automationsText.filterPrefixesLabel}
+                                  fieldKey={`filter:${group.uid}:prefixes`}
                                   hint={automationsText.filterPrefixesHint}
                                   error={tagErrors[`${group.uid}:prefixes`]}
                                 >
@@ -2472,11 +2596,13 @@ export function AutomationForm({
                                       maxItems={10}
                                       maxRunes={64}
                                       onError={(msg) => setTagFieldError(`${group.uid}:prefixes`, msg)}
+                                      registerValidator={(fn) => registerTagValidator(`${group.uid}:prefixes`, fn)}
                                     />
                                   )}
                                 </Field>
                                 <Field
                                   label={automationsText.filterIgnorePrefixesLabel}
+                                  fieldKey={`filter:${group.uid}:ignorePrefixes`}
                                   hint={automationsText.filterIgnorePrefixesHint}
                                   error={tagErrors[`${group.uid}:ignorePrefixes`]}
                                 >
@@ -2492,6 +2618,7 @@ export function AutomationForm({
                                       maxItems={10}
                                       maxRunes={64}
                                       onError={(msg) => setTagFieldError(`${group.uid}:ignorePrefixes`, msg)}
+                                      registerValidator={(fn) => registerTagValidator(`${group.uid}:ignorePrefixes`, fn)}
                                     />
                                   )}
                                 </Field>

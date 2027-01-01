@@ -190,4 +190,27 @@ func TestMatchMessageFilters(t *testing.T) {
 			t.Fatalf("expected ignore-only filter to match normal msg, got %v", idx)
 		}
 	})
+
+	t.Run("M8 longest matched prefix compares lowercased rune count rather than UTF-8 byte length", func(t *testing.T) {
+		sameGroup, err := NormalizeMessageFilters([]MessageFilter{{Prefixes: []string{"\u212a", "ka"}}})
+		if err != nil {
+			t.Fatalf("NormalizeMessageFilters error: %v", err)
+		}
+		idx, prefix := MatchMessageFilters(sameGroup, MessageInput{Content: "ka test"}, DirectStateNotDirect)
+		if !slices.Equal(idx, []int{0}) || prefix != "ka" {
+			t.Fatalf("same-group got idx=%v prefix=%q, want [0] and \"ka\"", idx, prefix)
+		}
+
+		crossGroups, err := NormalizeMessageFilters([]MessageFilter{
+			{Prefixes: []string{"\u212a"}},
+			{Prefixes: []string{"ka"}},
+		})
+		if err != nil {
+			t.Fatalf("NormalizeMessageFilters error: %v", err)
+		}
+		idx, prefix = MatchMessageFilters(crossGroups, MessageInput{Content: "ka test"}, DirectStateNotDirect)
+		if !slices.Equal(idx, []int{0, 1}) || prefix != "ka" {
+			t.Fatalf("cross-group got idx=%v prefix=%q, want [0 1] and \"ka\"", idx, prefix)
+		}
+	})
 }
