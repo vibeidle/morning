@@ -1095,6 +1095,18 @@ export function AutomationForm({
   const [mcpValidationTriggered, setMcpValidationTriggered] = useState(false);
   const [saveError, setSaveError] = useState<() => string>();
   const saveErrorRef = useRef<HTMLParagraphElement>(null);
+  const focusFrameRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => {
+    if (focusFrameRef.current !== undefined) cancelAnimationFrame(focusFrameRef.current);
+  }, []);
+  useEffect(() => {
+    if (!saveError) return;
+    if (focusFrameRef.current !== undefined) {
+      cancelAnimationFrame(focusFrameRef.current);
+      focusFrameRef.current = undefined;
+    }
+    saveErrorRef.current?.focus();
+  }, [saveError]);
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
@@ -1451,7 +1463,9 @@ export function AutomationForm({
 
   function focusFields(form: HTMLFormElement | null, keys: string[], schemaProblems: Record<string, InputProblem> = {}) {
     if (!form || !keys.length) return;
-    requestAnimationFrame(() => {
+    if (focusFrameRef.current !== undefined) cancelAnimationFrame(focusFrameRef.current);
+    focusFrameRef.current = requestAnimationFrame(() => {
+      focusFrameRef.current = undefined;
       const wrapper = form.querySelector<HTMLElement>(keys.map((key) => `[data-field="${key}"]`).join(","));
       wrapper?.closest<HTMLDetailsElement>("details")?.setAttribute("open", "");
       const field =
@@ -1482,6 +1496,10 @@ export function AutomationForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
+    if (focusFrameRef.current !== undefined) {
+      cancelAnimationFrame(focusFrameRef.current);
+      focusFrameRef.current = undefined;
+    }
     setSaveError(undefined);
     const found = validate(s, editing, baseline);
     let schemaProblems: Record<string, InputProblem> = {};
@@ -1536,7 +1554,6 @@ export function AutomationForm({
         focusFields(form, ["dedupKey"]);
       } else {
         setSaveError(() => () => errorMessage(error));
-        requestAnimationFrame(() => saveErrorRef.current?.focus());
       }
     } finally {
       setPending(false);

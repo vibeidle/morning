@@ -167,6 +167,12 @@ function LibraryTreeContent(props: TreeProps & { renameState: NonNullable<TreePr
   const renameErrorID = editingID ? `library-name-error-${editingID}` : undefined;
   const [busy, setBusy] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
+  const pendingCancelFocus = useRef(false);
+  const [cancelFocusTick, setCancelFocusTick] = useState(0);
+  const requestCancelFocus = () => {
+    pendingCancelFocus.current = true;
+    setCancelFocusTick(count => count + 1);
+  };
   const actionRead = useRef(0);
   const operation = useRef<TreeWrite | undefined>(undefined);
   const write = useLibraryWrite((receipt, problem) => {
@@ -199,7 +205,7 @@ function LibraryTreeContent(props: TreeProps & { renameState: NonNullable<TreePr
       if (current.kind === "delete" && action?.subtree && problem?.subtreeReference) {
         setError("");
         setAction({ ...action, subtree: { ...action.subtree, blocker: problem.subtreeReference } });
-        requestAnimationFrame(() => cancel.current?.focus());
+        requestCancelFocus();
         return;
       }
       fail(problem ?? new Error(shellText("WriteFailed")));
@@ -214,11 +220,20 @@ function LibraryTreeContent(props: TreeProps & { renameState: NonNullable<TreePr
           if (attempt !== actionRead.current) return;
           setAction(next);
           setError(next.subtree?.blocker ? "" : { key: next.subtree ? "SubtreeChangedWhileConfirming" : "ChangedWhileConfirming" });
-          requestAnimationFrame(() => cancel.current?.focus());
+          requestCancelFocus();
         }).catch(reason => { if (attempt === actionRead.current) fail(reason); });
       }
     }
   });
+  useEffect(() => {
+    if (!action) {
+      pendingCancelFocus.current = false;
+      return;
+    }
+    if (!pendingCancelFocus.current || busy || write.blocked) return;
+    pendingCancelFocus.current = false;
+    cancel.current?.focus();
+  }, [cancelFocusTick, action, busy, write.blocked]);
   const dragging = useRef<LibraryNode | undefined>(undefined);
   const expandTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [dropTarget, setDropTarget] = useState<string>();
@@ -355,7 +370,7 @@ function LibraryTreeContent(props: TreeProps & { renameState: NonNullable<TreePr
       if (node.etag !== action.node.etag || node.definition?.tableETag !== action.node.definition?.tableETag || node.definition?.definitionETag !== action.node.definition?.definitionETag) {
         setAction({ ...await observeAction(action.op, node), parent: action.parent });
         setError({ key: "ChangedWhileConfirming" });
-        requestAnimationFrame(() => cancel.current?.focus());
+        requestCancelFocus();
         return;
       }
       if (node.kind === "table") {
