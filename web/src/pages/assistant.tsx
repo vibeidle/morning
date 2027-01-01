@@ -58,7 +58,7 @@ import { patchLive, patchNow, refreshLive } from "@/lib/live-cache";
 import { formatPromptPlainText } from "@/lib/prompt-mentions";
 import { useChatStream } from "@/lib/sse";
 import { buildRows } from "@/lib/turn";
-import { cn, compareTime } from "@/lib/utils";
+import { cn, compareTime, parseTime } from "@/lib/utils";
 import { assistantText } from "@/locales/assistant";
 import { formatMessage } from "@/locales/format-message";
 import { liveCopy } from "@/locales/operations-copy";
@@ -124,6 +124,84 @@ function upsertSession(data: ChatSessionPages | undefined, session: ChatSessionI
       : page.items.filter((item) => item.id !== session.id),
   }));
   return { ...data, pages };
+}
+
+function insertSessionByRecency(items: readonly ChatSessionItem[], updated: ChatSessionItem): ChatSessionItem[] {
+  const rest = items.filter((item) => item.id !== updated.id);
+  const updatedMs = parseTime(updated.lastMessageTime)?.getTime();
+  if (updatedMs === undefined) return [updated, ...rest];
+  let insertAt = rest.length;
+  for (let i = 0; i < rest.length; i++) {
+    const itemMs = parseTime(rest[i].lastMessageTime)?.getTime();
+    if (itemMs === undefined || updatedMs >= itemMs) {
+      insertAt = i;
+      break;
+    }
+  }
+  return [...rest.slice(0, insertAt), updated, ...rest.slice(insertAt)];
+}
+
+function updateSessionInPages(
+  data: ChatSessionPages | undefined,
+  targetSessionID: string,
+  patch: Partial<ChatSessionItem>,
+  shouldPromote: boolean,
+): { next: ChatSessionPages | undefined; matched: boolean; botID?: string } {
+  if (!data?.pages.length) return { next: data, matched: false };
+  let existing: ChatSessionItem | undefined;
+  for (const page of data.pages) {
+    existing = page.items.find((item) => item.id === targetSessionID);
+    if (existing) break;
+  }
+  if (!existing) return { next: data, matched: false };
+  const updated: ChatSessionItem = { ...existing, ...patch };
+  const promote = shouldPromote && updated.lastMessageTime !== existing.lastMessageTime;
+  const pages = promote
+    ? data.pages.map((page, index) => ({
+        ...page,
+        items:
+          index === 0
+            ? insertSessionByRecency(page.items, updated)
+            : page.items.filter((item) => item.id !== targetSessionID),
+      }))
+    : data.pages.map((page) => ({
+        ...page,
+        items: page.items.map((item) => (item.id === targetSessionID ? updated : item)),
+      }));
+  return { next: { ...data, pages }, matched: true, botID: updated.botID };
+}
+
+function updateSessionInList(
+  items: ChatSessionItem[] | undefined,
+  targetSessionID: string,
+  patch: Partial<ChatSessionItem>,
+  shouldPromote: boolean,
+): { next: ChatSessionItem[] | undefined; matched: boolean } {
+  if (!items) return { next: items, matched: false };
+  const existing = items.find((item) => item.id === targetSessionID);
+  if (!existing) return { next: items, matched: false };
+  const updated: ChatSessionItem = { ...existing, ...patch };
+  const promote = shouldPromote && updated.lastMessageTime !== existing.lastMessageTime;
+  const next = promote
+    ? insertSessionByRecency(items, updated)
+    : items.map((item) => (item.id === targetSessionID ? updated : item));
+  return { next, matched: true };
+}
+
+function removeSessionFromPages(data: ChatSessionPages | undefined, targetID: string): ChatSessionPages | undefined {
+  if (!data?.pages.length) return data;
+  return {
+    ...data,
+    pages: data.pages.map((page) => ({
+      ...page,
+      items: page.items.filter((item) => item.id !== targetID),
+    })),
+  };
+}
+
+function removeSessionFromList(items: ChatSessionItem[] | undefined, targetID: string): ChatSessionItem[] | undefined {
+  if (!items) return items;
+  return items.filter((item) => item.id !== targetID);
 }
 
 type PermissionMode = ChatPermissionMode;
@@ -949,39 +1027,40 @@ export default function AssistantPage() {
           void queryClient.invalidateQueries({ queryKey: ["chat-questions", targetSessionID], exact: true });
           void queryClient.invalidateQueries({ queryKey: ["chat-approvals", targetSessionID], exact: true });
         }
+        const sessionPatch: Partial<ChatSessionItem> = {
+          ...(data?.content ? { content: data.content } : {}),
+          ...(data?.time ? { lastMessageTime: data.time } : {}),
+          ...(isAssistantTurn ? { running: data.status === "running" } : {}),
+        };
+        const shouldPromote = Boolean(data?.time);
+        let matchedMixed = false;
+        let matchedBotID: string | undefined;
         patchLive<ChatSessionPages>(queryClient, { queryKey: chatKeys.sessionsPrefix() }, (current) => {
-          if (!current) return current;
-          let matched = false;
-          const pages = current.pages.map((page) => ({
-            ...page,
-            items: page.items.map((item) => {
-              if (item.id !== targetSessionID) return item;
-              matched = true;
-              return {
-                ...item,
-                ...(data?.content ? { content: data.content } : {}),
-                ...(data?.time ? { lastMessageTime: data.time } : {}),
-                ...(isAssistantTurn ? { running: data.status === "running" } : {}),
-              };
-            }),
-          }));
-          return matched ? { ...current, pages } : current;
+          const result = updateSessionInPages(current, targetSessionID, sessionPatch, shouldPromote);
+          if (result.matched) {
+            matchedMixed = true;
+            if (result.botID) matchedBotID = result.botID;
+          }
+          return result.next;
         });
+        const knownBotID =
+          matchedBotID || queryClient.getQueryData<ChatSessionItem>(chatKeys.library(targetSessionID))?.botID;
+        if (!matchedMixed) {
+          refreshLive(queryClient, { queryKey: chatKeys.mixedSessions() });
+        }
+        let matchedRecent = false;
         patchLive<ChatSessionItem[]>(queryClient, { queryKey: chatKeys.botRecentPrefix() }, (current) => {
-          if (!current) return current;
-          let matched = false;
-          const next = current.map((item) => {
-            if (item.id !== targetSessionID) return item;
-            matched = true;
-            return {
-              ...item,
-              ...(data?.content ? { content: data.content } : {}),
-              ...(data?.time ? { lastMessageTime: data.time } : {}),
-              ...(isAssistantTurn ? { running: data.status === "running" } : {}),
-            };
-          });
-          return matched ? next : current;
+          const result = updateSessionInList(current, targetSessionID, sessionPatch, shouldPromote);
+          if (result.matched) matchedRecent = true;
+          return result.next;
         });
+        if (!matchedRecent) {
+          if (knownBotID) {
+            refreshLive(queryClient, { queryKey: chatKeys.botRecentSessions(knownBotID) });
+          } else if (!matchedMixed) {
+            refreshLive(queryClient, { queryKey: chatKeys.botRecentPrefix() });
+          }
+        }
       },
       [isAdmin, queryClient, sessionID],
     ),
@@ -1034,8 +1113,20 @@ export default function AssistantPage() {
     try {
       await unwrap(client.DELETE("/api/v1/chat/sessions/{sessionID}", { params: { path: { sessionID: targetID } } }));
       setDeleteTarget(undefined);
+      await queryClient.cancelQueries({ queryKey: chatKeys.sessionsPrefix() });
+      await queryClient.cancelQueries({ queryKey: chatKeys.botRecentPrefix() });
       queryClient.removeQueries({ queryKey: chatKeys.library(targetID), exact: true });
       queryClient.removeQueries({ queryKey: messagesKey(targetID), exact: true });
+      for (const query of queryClient.getQueryCache().findAll({ queryKey: chatKeys.sessionsPrefix() })) {
+        if (query.state.data !== undefined) {
+          patchNow<ChatSessionPages>(queryClient, query.queryKey, (current) => removeSessionFromPages(current, targetID));
+        }
+      }
+      for (const query of queryClient.getQueryCache().findAll({ queryKey: chatKeys.botRecentPrefix() })) {
+        if (query.state.data !== undefined) {
+          patchNow<ChatSessionItem[]>(queryClient, query.queryKey, (current) => removeSessionFromList(current, targetID));
+        }
+      }
       void queryClient.invalidateQueries({ queryKey: chatKeys.sessionsPrefix() });
       void queryClient.invalidateQueries({ queryKey: chatKeys.botRecentPrefix() });
       toast.success(liveCopy(() => assistantText.conversationDeleted));

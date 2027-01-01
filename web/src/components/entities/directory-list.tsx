@@ -133,6 +133,15 @@ function buildBatchAnalyzePrompt(items: DirectoryItem[], context: string): strin
   return `${intro}\n\n${lines.join("\n")}`;
 }
 
+function isInteractiveKeyTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return Boolean(
+    target.closest(
+      'button, a[href], summary, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="tab"], [role="link"], [role="checkbox"], [role="switch"]',
+    ),
+  );
+}
+
 /** EntitiesWorkbench renders the V3 Neon two-pane People & Groups directory with rail, keyboard navigation, and Space quick peek. */
 export function EntitiesWorkbench({
   channels,
@@ -320,7 +329,10 @@ export function EntitiesWorkbench({
         return;
       }
 
+      if (drawerOpen) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       if (isEditableElement(event.target)) return;
+      if ((event.key === "Enter" || event.key === " ") && isInteractiveKeyTarget(event.target)) return;
 
       if (event.key === "/") {
         event.preventDefault();

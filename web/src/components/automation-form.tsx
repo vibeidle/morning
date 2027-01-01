@@ -1746,7 +1746,7 @@ export function AutomationForm({
             <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 overflow-hidden rounded-card border border-border-subtle bg-card p-3.5">
               <div className="flex min-w-0 items-center gap-2">
                 {boundBot ? (
-                  <BotAvatar id={boundBot.id} avatar={boundBot.avatar} name={boundBot.name} disabled={!boundBot.enabled} size="sm" className="size-6 rounded-control" />
+                  <BotAvatar id={boundBot.id} avatar={boundBot.avatar} name={boundBot.name} disabled={!boundBot.enabled} size="sm" />
                 ) : (
                   <span
                     aria-hidden="true"

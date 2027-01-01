@@ -474,10 +474,11 @@ export function ChatHistorySidebar({
     queryKey: chatKeys.mixedSessions(),
     initialPageParam: undefined as string | undefined,
     enabled: !debounced,
-    queryFn: async ({ pageParam }) => {
+    queryFn: async ({ pageParam, signal }) => {
       const page = await unwrap<Page<ChatSessionItem>>(
         client.GET("/api/v1/chat/sessions", {
           params: { query: { after: pageParam, limit: 100 } },
+          signal,
         }),
       );
       if (!pageParam) mixedTracker.current.reset();
@@ -490,10 +491,11 @@ export function ChatHistorySidebar({
     queryKey: chatKeys.searchSessions(debounced),
     initialPageParam: undefined as string | undefined,
     enabled: Boolean(debounced),
-    queryFn: async ({ pageParam }) => {
+    queryFn: async ({ pageParam, signal }) => {
       const page = await unwrap<Page<ChatSessionItem>>(
         client.GET("/api/v1/chat/sessions", {
           params: { query: { after: pageParam, limit: 100, keyword: debounced } },
+          signal,
         }),
       );
       if (!pageParam) searchTracker.current.reset();

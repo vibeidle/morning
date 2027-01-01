@@ -14,7 +14,7 @@ import { MediaView } from "@/components/conversation/media/media-view";
 import { Button } from "@/components/ui/button";
 import { Badge, LoadError } from "@/components/ui/display";
 import { client, unwrap, type Bot, type Message, type Page, type Submessage, type SubmessagePage } from "@/lib/api";
-import { botKeys } from "@/lib/bots";
+import { useBots } from "@/lib/bots";
 import { isActiveStatus as isActiveRunStatus, runDetailQuery, runKeys } from "@/lib/runs";
 import { useEvents } from "@/lib/events";
 import { refreshLive } from "@/lib/live-cache";
@@ -61,10 +61,12 @@ function Answer({ text }: { text: string }) {
   );
 }
 
-function renderUserContent(content: string, botsByID?: Map<string, Bot>): ReactNode {
-  if (!content.includes("@[")) return content;
-  const segments = parsePromptSegments(content);
-  if (!segments.some((seg) => seg.type === "mention")) return content;
+function renderUserContent(
+  content: string,
+  segments: ReturnType<typeof parsePromptSegments> | null,
+  botsByID?: Map<string, Bot>,
+): ReactNode {
+  if (!segments || !segments.some((seg) => seg.type === "mention")) return content;
   return segments.map((seg, index) => {
     if (seg.type === "text") return seg.text;
     if (seg.attrs.kind === "contact" || seg.attrs.kind === "group") {
@@ -138,11 +140,18 @@ function renderUserContent(content: string, botsByID?: Map<string, Bot>): ReactN
 
 /** UserBubble is the viewer's input on the right; pending marks an optimistic, unsaved message. */
 export function UserBubble({ message, pending = false, label }: { message: Pick<Message, "content" | "media"> & Partial<Pick<Message, "status" | "time">>; pending?: boolean; label?: string }) {
-  const queryClient = useQueryClient();
-  const cachedBots = queryClient.getQueryData<Bot[]>(botKeys.list());
+  const segments = useMemo(
+    () => (message.content?.includes("@[") ? parsePromptSegments(message.content) : null),
+    [message.content],
+  );
+  const hasBotMentions = useMemo(
+    () => Boolean(segments?.some((seg) => seg.type === "mention" && seg.attrs.kind === "bot")),
+    [segments],
+  );
+  const botsQuery = useBots(hasBotMentions);
   const botsByID = useMemo(
-    () => (cachedBots ? new Map(cachedBots.map((bot) => [bot.id, bot])) : undefined),
-    [cachedBots],
+    () => (botsQuery.data ? new Map(botsQuery.data.map((bot) => [bot.id, bot])) : undefined),
+    [botsQuery.data],
   );
   const time = formatDateTime(message.time).split(" ")[1];
   return (
@@ -156,7 +165,7 @@ export function UserBubble({ message, pending = false, label }: { message: Pick<
             pending && "opacity-70",
           )}
         >
-          {renderUserContent(message.content, botsByID)}
+          {renderUserContent(message.content, segments, botsByID)}
         </div>
       )}
       {message.media?.map((media, index) => <MediaView key={`${media.url}:${index}`} media={media} />)}

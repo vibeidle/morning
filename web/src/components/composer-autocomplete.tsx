@@ -132,7 +132,7 @@ export function autocompleteMentionAttrs(item: AutocompleteItem): PromptMentionA
       label,
       uri,
       kind: "bot",
-      avatarURL: "",
+      avatarURL: item.bot.avatar ?? "",
       channelID: "",
       sourceID: item.bot.id,
     };

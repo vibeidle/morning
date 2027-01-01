@@ -1208,3 +1208,194 @@ it("allows expanding and collapsing trace steps in ChatRunDetailsPeek with forma
   expect(stepToggle.getAttribute("aria-expanded")).toBe("false");
   expect(peek.querySelector("pre")).toBeNull();
 });
+
+it("M1: promotes existing session on newer message.created, refreshes mixed timeline on unknown session, and refreshes Bot recent 5 list when off-list Bot session activates", async () => {
+  const bots = [{ id: "bot_a", slug: "sales", name: "销售顾问", avatar: "preset:fox/sky", enabled: true }];
+  let mixedItems: ChatSessionItem[] = [
+    { id: "sess_top", name: "最新会话", content: "top", lastMessageTime: "2026-12-20T10:00:00Z" },
+    { id: "sess_older", botID: "bot_a", name: "旧 Bot 会话", content: "old", lastMessageTime: "2026-12-20T08:00:00Z" },
+  ];
+  let recentItems: ChatSessionItem[] = [
+    { id: "sess_recent_1", botID: "bot_a", name: "近期一", content: "r1", lastMessageTime: "2026-12-20T09:00:00Z" },
+  ];
+  let recentCalls = 0;
+
+  vi.spyOn(client, "GET").mockImplementation((async (path: string, opts?: { params?: { query?: Record<string, unknown> } }) => {
+    if (path === "/api/v1/bots") return ok({ items: bots });
+    if (path === "/api/v1/bots/{botID}") return ok(bots[0]);
+    if (path === "/api/v1/chat/config") return ok({ modelID: "", reasoning: "", recentMessages: 20, maxSteps: 32, timeoutSeconds: 1800 });
+    if (path === "/api/v1/models" || path === "/api/v1/skills") return ok({ items: [], pagination: {} });
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" });
+    if (path === "/api/v1/chat/sessions") {
+      const q = opts?.params?.query ?? {};
+      if (q.botID === "bot_a") {
+        recentCalls += 1;
+        return ok({ items: recentItems, pagination: {} });
+      }
+      return ok({ items: mixedItems, pagination: {} });
+    }
+    if (path.endsWith("/messages") || path.endsWith("/questions") || path.endsWith("/approvals")) return ok({ items: [], pagination: {} });
+    throw Error(`Unexpected GET ${path}`);
+  }) as never);
+
+  const { queryClient } = setup("/assistant?botID=bot_a");
+  try {
+    const aside = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("aside");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await within(aside).findByRole("link", { name: /最新会话/ });
+    await within(aside).findByRole("link", { name: /旧 Bot 会话/ });
+    await waitFor(() => expect(document.querySelector("[data-bot-recent-sessions]")?.textContent).toContain("近期一"));
+
+    const initialOrder = Array.from(aside.querySelectorAll<HTMLElement>("[data-chat-session-row]")).map((el) =>
+      el.getAttribute("data-chat-session-row"),
+    );
+    expect(initialOrder).toEqual(["sess_top", "sess_older"]);
+
+    recentItems = [
+      { id: "sess_older", botID: "bot_a", name: "旧 Bot 会话", content: "刚刚激活", lastMessageTime: "2026-12-20T12:00:00Z" },
+      ...recentItems,
+    ];
+    const recentCallsBefore = recentCalls;
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          id: "ev-promote",
+          source: "/chat/sessions/sess_older",
+          type: "message.created",
+          data: {
+            id: "m_promote",
+            sessionID: "sess_older",
+            type: "text",
+            isSelf: true,
+            content: "刚刚激活",
+            time: "2026-12-20T12:00:00Z",
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      const nextOrder = Array.from(aside.querySelectorAll<HTMLElement>("[data-chat-session-row]")).map((el) =>
+        el.getAttribute("data-chat-session-row"),
+      );
+      expect(nextOrder).toEqual(["sess_older", "sess_top"]);
+    });
+    await waitFor(() => expect(recentCalls).toBeGreaterThan(recentCallsBefore));
+    await waitFor(() => expect(document.querySelector("[data-bot-recent-sessions]")?.textContent).toContain("旧 Bot 会话"));
+
+    mixedItems = [
+      { id: "sess_other_window", name: "另一窗口新建", content: "hi", lastMessageTime: "2026-12-20T13:00:00Z" },
+      ...mixedItems,
+    ];
+    await act(async () => {
+      listeners.forEach((fn) =>
+        fn({
+          id: "ev-new-sess",
+          source: "/chat/sessions/sess_other_window",
+          type: "message.created",
+          data: {
+            id: "m_other",
+            sessionID: "sess_other_window",
+            type: "text",
+            isSelf: true,
+            content: "hi",
+            time: "2026-12-20T13:00:00Z",
+          },
+        }),
+      );
+    });
+    expect(await within(aside).findByRole("link", { name: /另一窗口新建/ })).toBeTruthy();
+  } finally {
+    queryClient.clear();
+  }
+});
+
+it("M2: cancels in-flight initial Bot recent query on DELETE so a late pre-delete response cannot resurrect the deleted session", async () => {
+  const bots = [{ id: "bot_a", slug: "sales", name: "销售顾问", avatar: "preset:fox/sky", enabled: true }];
+  const deletedSession: ChatSessionItem = {
+    id: "sess_del",
+    botID: "bot_a",
+    name: "待删会话",
+    content: "bye",
+    lastMessageTime: "2026-12-20T10:00:00Z",
+  };
+  const keptSession: ChatSessionItem = {
+    id: "sess_keep",
+    botID: "bot_a",
+    name: "保留会话",
+    content: "stay",
+    lastMessageTime: "2026-12-20T09:00:00Z",
+  };
+  let deletedOnServer = false;
+  let recentCallCount = 0;
+  let resolveStaleRecent!: (value: unknown) => void;
+  const staleRecentPromise = new Promise((resolve) => {
+    resolveStaleRecent = resolve;
+  });
+
+  vi.spyOn(client, "GET").mockImplementation((async (path: string, opts?: { params?: { query?: Record<string, unknown> } }) => {
+    if (path === "/api/v1/bots") return ok({ items: bots });
+    if (path === "/api/v1/bots/{botID}") return ok(bots[0]);
+    if (path === "/api/v1/chat/config") return ok({ modelID: "", reasoning: "", recentMessages: 20, maxSteps: 32, timeoutSeconds: 1800 });
+    if (path === "/api/v1/models" || path === "/api/v1/skills") return ok({ items: [], pagination: {} });
+    if (path === "/api/v1/settings") return ok({ defaultModelID: "" });
+    if (path === "/api/v1/chat/sessions") {
+      const q = opts?.params?.query ?? {};
+      if (q.botID === "bot_a") {
+        recentCallCount += 1;
+        if (recentCallCount === 1) {
+          return (await staleRecentPromise) as never;
+        }
+        return ok({ items: deletedOnServer ? [keptSession] : [deletedSession, keptSession], pagination: {} });
+      }
+      return ok({ items: deletedOnServer ? [keptSession] : [deletedSession, keptSession], pagination: {} });
+    }
+    return ok({ items: [], pagination: {} });
+  }) as never);
+
+  vi.spyOn(client, "DELETE").mockImplementation((async () => {
+    deletedOnServer = true;
+    return ok({});
+  }) as never);
+
+  const { queryClient } = setup("/assistant?botID=bot_a");
+  try {
+    const aside = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("aside");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const delRow = await waitFor(() => {
+      const el = aside.querySelector<HTMLElement>('[data-chat-session-row="sess_del"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await waitFor(() => expect(recentCallCount).toBe(1));
+
+    const actionsBtn = within(delRow).getByRole("button", { name: assistantText.sessionActions });
+    fireEvent.pointerDown(actionsBtn, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: assistantText.delete }));
+    fireEvent.click(await screen.findByRole("button", { name: assistantText.deleteConversationAction }));
+
+    await waitFor(() => expect(aside.querySelector('[data-chat-session-row="sess_del"]')).toBeNull());
+    await waitFor(() => expect(recentCallCount).toBeGreaterThanOrEqual(2));
+
+    await act(async () => {
+      resolveStaleRecent(ok({ items: [deletedSession, keptSession], pagination: {} }));
+      await Promise.resolve();
+    });
+
+    const recentSection = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[data-bot-recent-sessions]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(recentSection.textContent).toContain("保留会话");
+    expect(recentSection.textContent).not.toContain("待删会话");
+  } finally {
+    queryClient.clear();
+  }
+});

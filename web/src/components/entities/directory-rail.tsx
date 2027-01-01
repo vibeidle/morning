@@ -152,7 +152,7 @@ export function DirectoryRail({
           <ChannelIcon
             type={ch.channelType}
             icon={channelList?.find((c) => c.id === ch.channelID)?.icon}
-            size={13}
+            size={14}
             tone="tinted"
           />
         </span>

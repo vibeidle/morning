@@ -2185,7 +2185,22 @@ it("persists People & Groups rail state to morning-entities-rail-open, toggles w
     if (path === "/api/v1/directory/summary") {
       return ok({ counts: { all: 1, recorded: 0, friends: 0, contact: 1, group: 0, pendingMerge: 0, archived: 0 }, channels: [], labels: [], pinned: [] });
     }
-    if (path === "/api/v1/directory") return ok({ items: [], pagination: {} });
+    if (path === "/api/v1/directory") {
+      return ok({
+        items: [
+          {
+            identityURI: "morning://identities/contact/ch_1/u_1",
+            kind: "contact",
+            name: "林疏影",
+            channelID: "ch_1",
+            channelType: "feishu",
+            sourceID: "u_1",
+            recorded: true,
+          },
+        ],
+        pagination: {},
+      });
+    }
     return ok({ items: [] });
   }) as never);
 
@@ -2204,7 +2219,7 @@ it("persists People & Groups rail state to morning-entities-rail-open, toggles w
   })) as unknown as typeof window.matchMedia;
 
   try {
-    setup("/entities");
+    const { router } = setup("/entities");
     await waitFor(() => expect(document.querySelector("[data-directory-rail]")).not.toBeNull());
 
     fireEvent.keyDown(window, { key: "\\", code: "Backslash", ctrlKey: true, shiftKey: true });
@@ -2228,6 +2243,14 @@ it("persists People & Groups rail state to morning-entities-rail-open, toggles w
     });
     expect(drawer.className).toContain("w-subnav");
     expect(document.querySelector("[data-directory-rail-backdrop]")).not.toBeNull();
+
+    const drawerBtn = within(drawer).getAllByRole("button")[0];
+    drawerBtn.focus();
+    fireEvent.keyDown(drawerBtn, { key: "Enter" });
+    fireEvent.keyDown(drawerBtn, { key: " " });
+    expect(router.state.location.pathname).toBe("/entities");
+    expect(document.querySelector("[data-quick-peek-drawer]")).toBeNull();
+
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(document.querySelector("[data-directory-rail-drawer]")).toBeNull());
   } finally {

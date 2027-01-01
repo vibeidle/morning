@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AssistantPromptEditor, type AssistantPromptEditorHandle } from "@/components/assistant-prompt-editor";
+import { UserBubble } from "@/components/assistant-turn";
 import { BotAvatar } from "@/components/bots/bot-avatar";
 import { BotAvatarPicker } from "@/components/bots/bot-avatar-picker";
+import { autocompleteMentionAttrs } from "@/components/composer-autocomplete";
 import { PluginBotAvatar } from "@/components/plugins/plugin-ui-meta";
+import { client } from "@/lib/api";
 import {
   BOT_AVATAR_COLORS,
   BOT_AVATAR_MASCOTS,
@@ -12,6 +19,7 @@ import {
   parseBotAvatarPreset,
   resolveBotAvatar,
 } from "@/lib/bot-avatar";
+import { botKeys } from "@/lib/bots";
 import { chooseLocale } from "@/locales/locale-state";
 
 describe("BotAvatar & BotAvatarPicker", () => {
@@ -19,6 +27,7 @@ describe("BotAvatar & BotAvatarPicker", () => {
   afterEach(() => {
     cleanup();
     chooseLocale("");
+    vi.restoreAllMocks();
   });
 
   it("exposes append-only 16 mascots and 10 colors with deterministic FNV-1a(id) stability across renames", () => {
@@ -38,10 +47,9 @@ describe("BotAvatar & BotAvatarPicker", () => {
     const beforeRename = resolveBotAvatar({ id: "bot_01abc", name: "Weekly Report" });
     const afterRename = resolveBotAvatar({ id: "bot_01abc", name: "Totally Different Name" });
     expect(beforeRename).toEqual(afterRename);
-    expect(beforeRename.kind).toBe("preset");
-    if (beforeRename.kind === "preset") {
-      expect(beforeRename.preset).toEqual(defaultBotAvatarPreset("bot_01abc"));
-    }
+    expect(beforeRename).toEqual({ kind: "preset", preset: { mascot: "owl", color: "rose" } });
+    expect(resolveBotAvatar({ id: "bot_east" })).toEqual({ kind: "preset", preset: { mascot: "mushroom", color: "sand" } });
+    expect(defaultBotAvatarPreset("bot_east")).toEqual({ mascot: "mushroom", color: "sand" });
   });
 
   it("renders cartoon SVG presets across all 4 size tiers, disabled grayscale state, and external URL fallback", () => {
@@ -120,5 +128,146 @@ describe("BotAvatar & BotAvatarPicker", () => {
     fireEvent.click(randomBtn);
     const lastCall = onChange.mock.calls.at(-1)?.[0] as string;
     expect(parseBotAvatarPreset(lastCall)).not.toBeNull();
+  });
+
+  it("M5: renders cartoon SVG preset avatar inside ProseMirror @Bot mention pill without initial letter badge", () => {
+    const attrs = autocompleteMentionAttrs({
+      kind: "bot",
+      key: "bot:bot_owl",
+      bot: {
+        id: "bot_owl",
+        slug: "owl",
+        name: "巡检助手",
+        avatar: "preset:owl/mint",
+        enabled: true,
+        createdAt: "",
+        updatedAt: "",
+      },
+    });
+    expect(attrs?.avatarURL).toBe("preset:owl/mint");
+
+    function Harness() {
+      const ref = useRef<AssistantPromptEditorHandle | null>(null);
+      return (
+        <div>
+          <AssistantPromptEditor
+            ref={ref}
+            value=""
+            onChange={() => {}}
+            ariaLabel="Prompt"
+            placeholder="Ask"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              if (attrs) ref.current?.replaceRangeWithMention(1, 1, attrs);
+            }}
+          >
+            InsertBot
+          </button>
+        </div>
+      );
+    }
+
+    const view = render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "InsertBot" }));
+
+    const avatar = view.container.querySelector<HTMLElement>('[data-mention-pill][data-mention-kind="bot"] [data-mention-avatar]');
+    expect(avatar).not.toBeNull();
+    expect(avatar?.getAttribute("data-bot-avatar-preset")).toBe("owl/mint");
+    expect(avatar?.getAttribute("data-bot-avatar-bg")).toBe("mint");
+    expect(avatar?.querySelector("svg")).not.toBeNull();
+    expect(avatar?.textContent).toBe("");
+  });
+
+  it("M6: subscribes UserBubble @Bot mentions to useBots so avatar updates reactively from empty cache", async () => {
+    let resolveBots!: (value: unknown) => void;
+    const botsPromise = new Promise((resolve) => {
+      resolveBots = resolve;
+    });
+    vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+      if (path === "/api/v1/bots") return (await botsPromise) as never;
+      return { data: { code: "ok", data: { items: [] } }, response: new Response(null, { status: 200 }) } as never;
+    }) as never);
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const root = createRootRoute();
+    const indexRoute = createRoute({
+      getParentRoute: () => root,
+      path: "/",
+      component: () => (
+        <UserBubble
+          message={{
+            content: "请 @[巡检助手](morning://bots/bot_east) 核查状态",
+          }}
+        />
+      ),
+    });
+    const botRoute = createRoute({
+      getParentRoute: () => root,
+      path: "/bots/$botID",
+      component: () => <div />,
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([indexRoute, botRoute]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    const avatarBefore = await waitFor(() => {
+      const el = view.container.querySelector<HTMLElement>('[data-mention-bot="bot_east"] [data-bot-avatar]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(avatarBefore.getAttribute("data-bot-avatar-preset")).toBe("mushroom/sand");
+
+    await act(async () => {
+      resolveBots({
+        data: {
+          code: "ok",
+          data: {
+            items: [
+              {
+                id: "bot_east",
+                slug: "east",
+                name: "巡检助手",
+                avatar: "preset:owl/mint",
+                enabled: true,
+                createdAt: "",
+                updatedAt: "",
+              },
+            ],
+          },
+        },
+        response: new Response(null, { status: 200 }),
+      });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      const updated = view.container.querySelector<HTMLElement>('[data-mention-bot="bot_east"] [data-bot-avatar]');
+      expect(updated?.getAttribute("data-bot-avatar-preset")).toBe("owl/mint");
+    });
+
+    queryClient.setQueryData(botKeys.list(), [
+      {
+        id: "bot_east",
+        slug: "east",
+        name: "巡检助手",
+        avatar: "preset:fox/sky",
+        enabled: true,
+        createdAt: "",
+        updatedAt: "",
+      },
+    ]);
+    await waitFor(() => {
+      const updated = view.container.querySelector<HTMLElement>('[data-mention-bot="bot_east"] [data-bot-avatar]');
+      expect(updated?.getAttribute("data-bot-avatar-preset")).toBe("fox/sky");
+    });
   });
 });
