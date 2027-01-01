@@ -39,6 +39,27 @@ func TestMarkdownLinksOnlyUsesSuppliedText(t *testing.T) {
 	}
 }
 
+func TestInlineReportReferencesCoversReferenceFormsAndTitles(t *testing.T) {
+	t.Parallel()
+	const source = "[full][k1], [k2][], [k3], ![img][k4]\n\n[k1]: https://example.com/one \"Title &amp; \\\"Quote\\\"\"\n[k2]: <https://example.com/two>\n[k3]: https://example.com/three\n[k4]: https://example.com/pic.png\n"
+	got := inlineReportReferences(source)
+	for _, want := range []string{
+		`[full](<https://example.com/one> "Title &amp; &#34;Quote&#34;")`,
+		`[k2](<https://example.com/two>)`,
+		`[k3](<https://example.com/three>)`,
+		`![img](<https://example.com/pic.png>)`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("inlineReportReferences missing %q in:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"[k1]:", "[k2]:", "[k3]:", "[k4]:"} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("inlineReportReferences left definition %q in:\n%s", unwanted, got)
+		}
+	}
+}
+
 func TestMethodDataValidationAndUnicode(t *testing.T) {
 	s := &Service{tables: library.New(nil, nil)}
 	op, err := s.dataOperation("schema.validate", jsontext.Value(`{"schema":{"type":"array","maxItems":2,"items":{"type":"string","minLength":1}},"values":[["Go","SQL"],["Go",3],["a","b","c"]]}`))

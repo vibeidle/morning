@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/protocol"
 	"github.com/rs/zerolog"
 
 	"github.com/vibeidle/morning/internal/testutil"
@@ -164,6 +165,18 @@ func TestErrorDisplayed(t *testing.T) {
 	if !ErrorDisplayed(displayedError{err: baseErr}) {
 		t.Fatal("displayedError not detected by ErrorDisplayed")
 	}
+}
+
+func TestDesktopProtocolBodyLimits(t *testing.T) {
+	if desktopProtocolBodyLimits.MaxRequestBodyBytes <= 0 || desktopProtocolBodyLimits.MaxInFlightRequestBodyBytes < desktopProtocolBodyLimits.MaxRequestBodyBytes {
+		t.Fatalf("unexpected protocol body limits: %+v", desktopProtocolBodyLimits)
+	}
+	if err := protocol.SetBodyLimits(desktopProtocolBodyLimits); err != nil {
+		t.Fatalf("protocol.SetBodyLimits(%+v) error = %v", desktopProtocolBodyLimits, err)
+	}
+	t.Cleanup(func() {
+		_ = protocol.SetBodyLimits(protocol.BodyLimits{})
+	})
 }
 
 func TestCheckWebViewAvailability(t *testing.T) {

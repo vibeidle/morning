@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/protocol"
 	"github.com/rs/zerolog"
 
 	base "github.com/vibeidle/morning/internal/base/model"
@@ -206,6 +207,11 @@ const (
 	sessionEndingShutdownTimeout = 4 * time.Second
 )
 
+var desktopProtocolBodyLimits = protocol.BodyLimits{
+	MaxRequestBodyBytes:         1 << 20,
+	MaxInFlightRequestBodyBytes: 4 << 20,
+}
+
 func checkWebViewAvailability(
 	goos, locale string,
 	available func() bool,
@@ -326,6 +332,7 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 	mygo.App.SetPath(mygo.PathUserData, filepath.Join(home, "desktop"))
 	mygo.App.SetPath(mygo.PathCache, filepath.Join(home, "desktop", "cache"))
 	mygo.App.SetPath(mygo.PathLogs, filepath.Join(home, "logs"))
+	mygo.Updater.JudgeStart()
 	if rolledBack := mygo.Updater.RolledBack(); rolledBack != "" {
 		logger.Warn().Str("version", rolledBack).Msg("Desktop update was rolled back to the previous version")
 	}
@@ -353,7 +360,10 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 		mygo.App.Locale,
 		schemaErrors.current,
 	)
-	if err := mygo.Protocol.Handle("mygo", webSchemeHandler); err != nil {
+	if err := protocol.SetBodyLimits(desktopProtocolBodyLimits); err != nil {
+		return err
+	}
+	if err := protocol.Handle("mygo", webSchemeHandler); err != nil {
 		return err
 	}
 	updater := newLiveDesktopUpdateController(func(err error) {
@@ -508,7 +518,7 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 		})
 		webWindow.OnClose(func(event *mygo.CloseEvent) {
 			bridge.forgetWebFiles(webWindow.ID())
-			if !quitting {
+			if !quitting && !event.Quitting {
 				event.PreventDefault()
 				webWindow.Hide()
 				mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
@@ -700,8 +710,11 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 			mygo.App.Quit()
 			return
 		}
-		if runtime.GOOS == "windows" && tray != nil {
-			tray.OnClick(func() { show() })
+		if tray != nil {
+			tray.SetAccessibilityLabel("morning")
+			if runtime.GOOS == "windows" {
+				tray.OnClick(func() { show() })
+			}
 		}
 		mygo.App.OnLocaleChanged(func(string) {
 			if webWindow != nil && webWindow.IsFocused() {

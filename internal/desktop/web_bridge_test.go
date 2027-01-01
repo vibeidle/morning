@@ -146,6 +146,90 @@ func TestWebDownloadPathStaysInsideDownloads(t *testing.T) {
 	}
 }
 
+func TestWebBridgeShowItemInFolder(t *testing.T) {
+	t.Parallel()
+	downloads := filepath.Join(t.TempDir(), "Downloads")
+	if err := os.MkdirAll(downloads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	existing := filepath.Join(downloads, "report.pdf")
+	if err := os.WriteFile(existing, []byte("pdf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("rejects untrusted caller", func(t *testing.T) {
+		called := false
+		bridge := &WebBridge{
+			downloadsDir: func() (string, error) { return downloads, nil },
+			revealItem: func(string) error {
+				called = true
+				return nil
+			},
+		}
+		if err := bridge.ShowItemInFolder(t.Context(), existing); err == nil {
+			t.Fatal("ShowItemInFolder accepted untrusted caller")
+		}
+		if called {
+			t.Fatal("untrusted caller reached revealItem")
+		}
+	})
+
+	t.Run("rejects path outside Downloads", func(t *testing.T) {
+		called := false
+		bridge := &WebBridge{
+			downloadsDir: func() (string, error) { return downloads, nil },
+			revealItem: func(string) error {
+				called = true
+				return nil
+			},
+		}
+		outside := filepath.Join(filepath.Dir(downloads), "secret.txt")
+		if err := bridge.showItemInFolder(outside); err == nil {
+			t.Fatal("showItemInFolder accepted path outside Downloads")
+		}
+		if called {
+			t.Fatal("outside path reached revealItem")
+		}
+	})
+
+	t.Run("propagates error when reveal fails or item is missing", func(t *testing.T) {
+		missing := filepath.Join(downloads, "deleted.pdf")
+		var gotPath string
+		bridge := &WebBridge{
+			downloadsDir: func() (string, error) { return downloads, nil },
+			revealItem: func(target string) error {
+				gotPath = target
+				_, err := os.Lstat(target)
+				return err
+			},
+		}
+		err := bridge.showItemInFolder(missing)
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("showItemInFolder(missing) error = %v, want os.ErrNotExist", err)
+		}
+		if gotPath != missing {
+			t.Fatalf("revealItem path = %q, want %q", gotPath, missing)
+		}
+	})
+
+	t.Run("reveals existing item inside Downloads", func(t *testing.T) {
+		var gotPath string
+		bridge := &WebBridge{
+			downloadsDir: func() (string, error) { return downloads, nil },
+			revealItem: func(target string) error {
+				gotPath = target
+				return nil
+			},
+		}
+		if err := bridge.showItemInFolder(existing); err != nil {
+			t.Fatalf("showItemInFolder(existing) error = %v", err)
+		}
+		if gotPath != existing {
+			t.Fatalf("revealItem path = %q, want %q", gotPath, existing)
+		}
+	})
+}
+
 func TestWebBridgeEventsDialsLocalSocket(t *testing.T) {
 	home, err := os.MkdirTemp("/tmp", "morning-944-events-")
 	if err != nil {

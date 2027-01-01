@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/protocol"
 	"github.com/rs/zerolog"
 
 	"github.com/vibeidle/morning/internal/base/pluginview"
@@ -207,7 +208,9 @@ window.addEventListener("message", e => {
 	go func() { _ = srv.Serve(listener) }()
 	t.Cleanup(func() { _ = srv.Close() })
 
-	mygo.Protocol.Handle("mygo", webSchemeProxy(socketClient(home)))
+	if err := protocol.Handle("mygo", webSchemeProxy(socketClient(home))); err != nil {
+		t.Fatal(err)
+	}
 	winCh := make(chan *mygo.Window, 1)
 	errCh := make(chan error, 1)
 	mygo.App.WhenReady(func() {

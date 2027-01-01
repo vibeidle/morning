@@ -10,11 +10,10 @@ import (
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/parser"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
@@ -89,15 +88,15 @@ func markdownLinks(args jsontext.Value) (runtime.Operation, error) {
 			return json.Marshal(inlineReportReferences(*input.Text))
 		}
 		source := []byte(*input.Text)
-		tree := goldmark.DefaultParser().Parse(text.NewReader(source))
+		tree := parser.New().Parse(source)
 		var links []string
 		err := ast.Walk(tree, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 			if entering {
 				switch link := node.(type) {
 				case *ast.Link:
-					links = append(links, string(util.URLEscape(link.Destination, true)))
+					links = append(links, string(util.URLEscape([]byte(link.Destination.Value(source)))))
 				case *ast.AutoLink:
-					links = append(links, string(link.URL(source)))
+					links = append(links, string(link.Label.Bytes(source)))
 				}
 			}
 			return ast.WalkContinue, nil
@@ -127,7 +126,8 @@ func (links *reportLinkParser) CloseBlock(parent ast.Node, reader text.Reader, c
 func (links *reportLinkParser) Parse(parent ast.Node, reader text.Reader, context parser.Context) ast.Node {
 	_, before := reader.Position()
 	node := links.InlineParser.Parse(parent, reader, context)
-	var destination, title []byte
+	var destination text.SingleLineValue
+	var title text.MultiLineValue
 	switch link := node.(type) {
 	case *ast.Link:
 		if link.Reference == nil {
@@ -143,32 +143,85 @@ func (links *reportLinkParser) Parse(parent ast.Node, reader text.Reader, contex
 		return node
 	}
 	_, after := reader.Position()
-	suffix := "(<" + html.EscapeString(string(util.URLEscape(destination, true))) + ">"
-	if title != nil {
-		value := util.ResolveEntityNames(util.ResolveNumericReferences(util.UnescapePunctuations(title)))
-		suffix += ` "` + strings.ReplaceAll(html.EscapeString(string(value)), `\`, `\\`) + `"`
+	source := reader.Source()
+	editStart := before.Start + 1
+	if before.Start < len(source) && source[before.Start] != ']' {
+		if textNode, ok := node.FirstChild().(*ast.Text); ok && !textNode.Value.IsOwned() {
+			editStart = textNode.Value.Index().Stop + 1
+		} else {
+			start := before.Start + 1
+			if source[before.Start] == '!' {
+				start++
+			}
+			for i := start; i < after.Start; i++ {
+				if source[i] == '\\' {
+					i++
+					continue
+				}
+				if source[i] == ']' {
+					editStart = i + 1
+					break
+				}
+			}
+		}
 	}
-	links.edits = append(links.edits, reportTextEdit{before.Start + 1, after.Start, suffix + ")"})
+	suffix := "(<" + html.EscapeString(string(util.URLEscape([]byte(destination.Value(source))))) + ">"
+	if !title.IsEmpty() {
+		value := title.Value(source)
+		suffix += ` "` + strings.ReplaceAll(html.EscapeString(value), `\`, `\\`) + `"`
+	}
+	links.edits = append(links.edits, reportTextEdit{editStart, after.Start, suffix + ")"})
 	return node
+}
+
+type reportLinkRefTransformer struct {
+	edits *[]reportTextEdit
+}
+
+func (t *reportLinkRefTransformer) Transform(node *ast.Paragraph, reader text.Reader, pc parser.Context) {
+	origLines := slices.Clone(node.Source())
+	parser.LinkReferenceParagraphTransformer.Transform(node, reader, pc)
+	source := reader.Source()
+	var consumed []text.Segment
+	if node.Parent() == nil {
+		consumed = origLines
+	} else if remaining := node.Source(); len(remaining) < len(origLines) {
+		consumed = origLines[:len(origLines)-len(remaining)]
+	}
+	for _, line := range consumed {
+		*t.edits = append(*t.edits, reportTextEdit{start: line.Start, end: line.TrimRightSpace(source).Stop})
+	}
 }
 
 func inlineReportReferences(markdown string) string {
 	source := []byte(markdown)
 	links := &reportLinkParser{InlineParser: parser.NewLinkParser()}
-	inline := parser.DefaultInlineParsers()
-	inline[1] = util.Prioritized(links, 200)
-	markdownParser := parser.NewParser(parser.WithBlockParsers(parser.DefaultBlockParsers()...), parser.WithInlineParsers(inline...), parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...))
-	tree := markdownParser.Parse(text.NewReader(source))
-	ast.Walk(tree, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-		if definition, ok := node.(*ast.LinkReferenceDefinition); ok && entering {
-			lines := definition.Lines()
-			for index := range lines.Len() {
-				line := lines.At(index)
-				links.edits = append(links.edits, reportTextEdit{start: line.Start, end: line.TrimRightSpace(source).Stop})
-			}
-		}
-		return ast.WalkContinue, nil
-	})
+	markdownParser := parser.New(
+		parser.WithDefaultParsers(false),
+		parser.WithBlockParsers(
+			util.Prioritized(parser.NewSetextHeadingParser(), 100),
+			util.Prioritized(parser.NewThematicBreakParser(), 200),
+			util.Prioritized(parser.NewListParser(), 300),
+			util.Prioritized(parser.NewListItemParser(), 400),
+			util.Prioritized(parser.NewCodeBlockParser(), 500),
+			util.Prioritized(parser.NewATXHeadingParser(), 600),
+			util.Prioritized(parser.NewFencedCodeBlockParser(), 700),
+			util.Prioritized(parser.NewBlockquoteParser(), 800),
+			util.Prioritized(parser.NewHTMLBlockParser(), 900),
+			util.Prioritized(parser.NewParagraphParser(), 1000),
+		),
+		parser.WithInlineParsers(
+			util.Prioritized(parser.NewCodeSpanParser(), 100),
+			util.Prioritized(parser.InlineParser(links), 200),
+			util.Prioritized(parser.NewAutoLinkParser(), 300),
+			util.Prioritized(parser.NewRawHTMLParser(), 400),
+			util.Prioritized(parser.NewEmphasisParser(), 500),
+		),
+		parser.WithParagraphTransformers(
+			util.Prioritized(parser.ParagraphTransformer(&reportLinkRefTransformer{edits: &links.edits}), 100),
+		),
+	)
+	markdownParser.Parse(source)
 	slices.SortFunc(links.edits, func(left, right reportTextEdit) int { return cmp.Compare(left.start, right.start) })
 	var result strings.Builder
 	start := 0
