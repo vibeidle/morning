@@ -10148,18 +10148,6 @@
                 ],
                 "type": "object"
             },
-            "http.MCPSkillResp": {
-                "properties": {
-                    "content": {
-                        "description": "Content is the verbatim SKILL.md markdown text.",
-                        "type": "string"
-                    }
-                },
-                "required": [
-                    "content"
-                ],
-                "type": "object"
-            },
             "http.MCPToolResp": {
                 "properties": {
                     "description": {
@@ -22194,30 +22182,6 @@
                     },
                     "data": {
                         "$ref": "#/components/schemas/http.MCPServersResp",
-                        "description": "Data is this endpoint's response data, omitted when absent."
-                    },
-                    "message": {
-                        "description": "Message is an optional result description.",
-                        "type": "string"
-                    }
-                },
-                "required": [
-                    "code"
-                ],
-                "type": "object"
-            },
-            "http.SuccessResp-http_MCPSkillResp": {
-                "properties": {
-                    "code": {
-                        "description": "Code is \"ok\" on success.",
-                        "enum": [
-                            "ok"
-                        ],
-                        "example": "ok",
-                        "type": "string"
-                    },
-                    "data": {
-                        "$ref": "#/components/schemas/http.MCPSkillResp",
                         "description": "Data is this endpoint's response data, omitted when absent."
                     },
                     "message": {
@@ -48702,74 +48666,6 @@
                     }
                 ],
                 "summary": "Sync an MCP server snapshot",
-                "tags": [
-                    "Tool"
-                ]
-            }
-        },
-        "/api/v1/mcp/skill": {
-            "get": {
-                "description": "Administrator only. Returns the verbatim embedded SKILL.md content matching morning skill print.",
-                "operationId": "getMCPSkill",
-                "responses": {
-                    "200": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/http.SuccessResp-http_MCPSkillResp"
-                                }
-                            }
-                        },
-                        "description": "OK",
-                        "headers": {
-                            "Cache-Control": {
-                                "description": "no-store",
-                                "schema": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    },
-                    "401": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/http.Response"
-                                }
-                            }
-                        },
-                        "description": "Invalid credentials"
-                    },
-                    "403": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/http.Response"
-                                }
-                            }
-                        },
-                        "description": "Administrator required"
-                    },
-                    "default": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/http.Response"
-                                }
-                            }
-                        },
-                        "description": "Service error"
-                    }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    },
-                    {
-                        "CookieAuth": []
-                    }
-                ],
-                "summary": "Get built-in MCP skill guide",
                 "tags": [
                     "Tool"
                 ]

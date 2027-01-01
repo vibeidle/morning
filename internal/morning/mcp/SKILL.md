@@ -1,11 +1,11 @@
 ---
 name: morning
-description: Query and manage Morning channels, messages, inbox, library docs/tables, contacts, outbox drafts, and scripts via Streamable HTTP MCP or the morning CLI.
+description: Query and manage morning channels, messages, inbox, library docs/tables, contacts, outbox drafts, and scripts via Streamable HTTP MCP or the morning CLI.
 ---
 
-# Morning Agent Skill
+# morning Agent Skill
 
-Morning aggregates conversations, contacts, files, and knowledge across connected Channels (IM apps, local coding agents, and custom channels) with a shared Library (docs, tables, files), Inbox/Outbox workflows, and a sandboxed JS/TS `execute` runtime.
+morning aggregates conversations, contacts, files, and knowledge across connected Channels (IM apps, local coding agents, and custom channels) with a shared Library (docs, tables, files), Inbox/Outbox workflows, and a sandboxed JS/TS `execute` runtime.
 
 ## 1. Choose Your Transport
 
@@ -13,19 +13,20 @@ Use **Streamable HTTP MCP** when your client supports MCP servers, or the **`mor
 
 ### Streamable HTTP MCP
 
-Two stateless endpoints are served by Morning's HTTP gateway (require `Authorization: Bearer <admin-api-key>` on every `POST`; cookies and query tokens are rejected):
+Two stateless modes are served on morning's single HTTP MCP endpoint (require `Authorization: Bearer <admin-api-key>` on every `POST`; cookies and query tokens are rejected):
 
-- **Full mode (`POST <base-url>/mcp`)**: Exposes built-in Morning tools directly using underscore aliases (for example `message_search`, `doc_write`, `local_agent_list`, `pending_action_act`) plus the three meta-tools `search`, `call`, and `execute`.
-- **On-Demand mode (`POST <base-url>/mcp?tools=on-demand`)**: Exposes only `search`, `call`, and `execute` to minimize prompt token overhead.
+- **Full mode (`POST <base-url>/mcp`)**: Exposes built-in morning tools directly using underscore aliases (for example `message_search`, `doc_write`, `local_agent_list`, `pending_action_act`) plus the three meta-tools `search`, `call`, and `execute`.
+- **On-demand mode (`POST <base-url>/mcp?tools=on-demand`)**: Exposes only `search`, `call`, and `execute` to minimize prompt token overhead.
 
 Tool naming & discovery rules:
-- Built-in Morning tools accept both canonical dot names (`message.search`) and underscore aliases (`message_search`) inside `search(names=...)`, `call`, and `execute`.
+- Built-in morning tools accept both canonical dot names (`message.search`) and underscore aliases (`message_search`) inside `search(names=...)`, `call`, and `execute`.
 - Channel extension tools, enabled plugins, and custom HTTP tools are discovered with `search` and invoked with `call` (pass `channel` when targeting a specific Channel extension tool).
 - `ask_user` and downstream external `mcp.*` tools are excluded from external MCP sessions.
+- This guide is also served directly as plain Markdown at `GET <base-url>/SKILL.md` (no authentication required).
 
 ### `morning` CLI
 
-On the same machine as Morning, the CLI connects directly to `MORNING_HOME/run/channel.sock` without needing an HTTP gateway or API key:
+On the same machine as morning, the CLI connects directly to `MORNING_HOME/run/channel.sock` without needing an HTTP gateway or API key:
 
 ```sh
 # Discover tools and inspect full input schemas
@@ -49,7 +50,7 @@ EOF
 morning skill print
 ```
 
-For a remote Morning HTTP gateway, pass `--url` explicitly with `--api-key` (or set `MORNING_API_KEY` in the environment):
+For a remote morning HTTP gateway, pass `--url` explicitly with `--api-key` (or set `MORNING_API_KEY` in the environment):
 
 ```sh
 morning tools search --url http://192.168.1.10:5031 --api-key "$MORNING_API_KEY" --name message.search
@@ -65,13 +66,13 @@ Keep context small and fast by narrowing before reading raw message history:
 
 1. **Start from signals, not full dumps**: Check `inbox_unanswered_mentions` or `attention_list` for pending attention items, or list channels/sessions first.
 2. **Search and estimate before paginating**: Use `message_search` to find relevant threads and `message_estimate` to gauge volume before calling `message_read` over long time ranges.
-3. **Fetch schemas on demand**: In Compact mode or CLI, call `search` / `morning tools search --name <tool>` to inspect exact parameter schemas only for the tools you need.
+3. **Fetch schemas on demand**: In On-demand mode or CLI, call `search` / `morning tools search --name <tool>` to inspect exact parameter schemas only for the tools you need.
 4. **Batch in `execute`**: When you need to paginate multiple sessions, filter messages, join contact/identity records, or compute counts, run a short script with `execute` (`morning script run -`) using `morning.call(name, args)` so only the distilled result enters your context.
 5. **Respect partial results**: If a tool call returns an error alongside partial output, inspect the partial output before retrying to avoid duplicate writes.
 
 ## 3. Evidence Anchors & Resources
 
-When summarizing conversations, creating action items, or writing to Library docs (`doc_write`) and tables (`table_batch`), cite source messages using canonical Morning URIs:
+When summarizing conversations, creating action items, or writing to Library docs (`doc_write`) and tables (`table_batch`), cite source messages using canonical morning URIs:
 
 ```text
 morning://channels/{channelID}/sessions/{sessionID}/messages/{messageID}

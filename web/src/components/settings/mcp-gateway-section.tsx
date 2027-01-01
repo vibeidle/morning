@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { KeyRound } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { CopyButton } from "@/components/common";
 import { Button } from "@/components/ui/button";
@@ -64,7 +64,7 @@ function buildSetupPrompt(
   const endpoint = `${baseURL}${suffix}`;
   const alternate = `${baseURL}${alternateSuffix}`;
   const alternateNote = mode === "on-demand" ? copy.mcpPromptAlternateFull : copy.mcpPromptAlternateOnDemand;
-  const skillURL = `${baseURL}/api/v1/mcp/skill`;
+  const skillURL = `${baseURL}/SKILL.md`;
 
   const lines = [
     copy.mcpPromptIntro,
@@ -98,6 +98,7 @@ export function MCPGatewaySection({ initial }: { initial: Schemas["http.LANShari
   const httpReady = Boolean(sharing.httpEnabled && sharing.listening);
 
   const [mode, setMode] = useState<MCPMode>("full");
+  const creatingRef = useRef(false);
 
   const keysQuery = useQuery({
     ...adminAPIKeysSummaryQuery(),
@@ -161,6 +162,16 @@ export function MCPGatewaySection({ initial }: { initial: Schemas["http.LANShari
     }
   };
 
+  const handleCreateAndCopy = () => {
+    if (creatingRef.current || createKey.isPending || !effectiveOrigin) return;
+    creatingRef.current = true;
+    createKey.mutate(undefined, {
+      onSettled: () => {
+        creatingRef.current = false;
+      },
+    });
+  };
+
   if (!httpReady) {
     return (
       <SettingsRow
@@ -194,7 +205,7 @@ export function MCPGatewaySection({ initial }: { initial: Schemas["http.LANShari
       type="button"
       size="sm"
       disabled={!effectiveOrigin || createKey.isPending}
-      onClick={() => createKey.mutate()}
+      onClick={handleCreateAndCopy}
     >
       {createKey.isPending ? copy.mcpCreatingKey : copy.mcpCreateAndCopyPrompt}
     </Button>
@@ -260,20 +271,23 @@ export function MCPGatewaySection({ initial }: { initial: Schemas["http.LANShari
         }
       >
         {effectiveOrigin ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex max-w-full items-center gap-1 rounded-control border bg-muted/60 px-2 py-0.5 text-xs">
-              <code className="break-all font-mono text-foreground">
+          mode === "on-demand" ? (
+            <div className="min-h-6 leading-6">
+              <code className="break-all font-mono text-xs text-foreground">
                 {effectiveOrigin}/mcp
-                {mode === "on-demand" && (
-                  <>
-                    <wbr />
-                    <span className="whitespace-nowrap">?tools=on-demand</span>
-                  </>
-                )}
+                <wbr />
+                <span className="inline-flex items-center gap-1 whitespace-nowrap align-middle">
+                  <span>?tools=on-demand</span>
+                  <CopyButton value={endpointURL} label={copy.mcpEndpointLabel} className="size-6 shrink-0 text-muted-foreground hover:text-foreground" />
+                </span>
               </code>
-              <CopyButton value={endpointURL} label={copy.mcpEndpointLabel} className="size-6 shrink-0" />
             </div>
-          </div>
+          ) : (
+            <div className="flex min-h-6 max-w-full items-center gap-1">
+              <code className="break-all font-mono text-xs text-foreground">{effectiveOrigin}/mcp</code>
+              <CopyButton value={endpointURL} label={copy.mcpEndpointLabel} className="size-6 shrink-0 text-muted-foreground hover:text-foreground" />
+            </div>
+          )
         ) : (
           <p className="text-xs text-muted-foreground">{copy.mcpNoReachableAddress}</p>
         )}

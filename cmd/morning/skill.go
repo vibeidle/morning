@@ -9,10 +9,10 @@ import (
 )
 
 func skillCommand(started *bool) *cobra.Command {
-	skill := &cobra.Command{Use: "skill", Short: "Print the built-in Morning agent skill guide"}
+	skill := &cobra.Command{Use: "skill", Short: "Print the built-in morning agent skill guide"}
 	printCmd := &cobra.Command{
 		Use:   "print",
-		Short: "Print Morning's embedded SKILL.md to stdout without connecting to a server",
+		Short: "Print morning's embedded SKILL.md to stdout without connecting to a server",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			*started = true

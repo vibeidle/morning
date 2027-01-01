@@ -98,6 +98,18 @@ func TestInstructionsBudgetAndURIRoundTrip(t *testing.T) {
 			t.Fatalf("Instructions missing %q", want)
 		}
 	}
+	if strings.Contains(Instructions, "Morning") {
+		t.Fatal("Instructions must use lowercase brand name morning, found uppercase Morning")
+	}
+	if strings.Contains(SkillMarkdown(), "Morning") {
+		t.Fatal("SKILL.md must use lowercase brand name morning, found uppercase Morning")
+	}
+	if strings.Contains(SkillMarkdown(), "Compact mode") {
+		t.Fatal("SKILL.md must not reference obsolete Compact mode")
+	}
+	if !strings.Contains(SkillMarkdown(), "/SKILL.md") {
+		t.Fatal("SKILL.md must mention GET <base-url>/SKILL.md")
+	}
 	chID := string(base.NewChannelID())
 	rawURI := FormatMessageURI(chID, "room/main", "msg/1?v=2")
 	parsed, err := ParseMessageURI(rawURI)

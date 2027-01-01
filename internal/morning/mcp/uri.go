@@ -1,4 +1,4 @@
-// Package mcp serves Morning's stateless Streamable HTTP MCP endpoint (/mcp and /mcp?tools=on-demand).
+// Package mcp serves morning's stateless Streamable HTTP MCP endpoint (/mcp and /mcp?tools=on-demand).
 package mcp
 
 import (
@@ -6,7 +6,7 @@ import (
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-// MessageResourceTemplate is the RFC 6570 URI template for Morning message resources.
+// MessageResourceTemplate is the RFC 6570 URI template for morning message resources.
 const MessageResourceTemplate = uri.MessageResourceTemplate
 
 // MessageRef holds the decoded Channel, session, and message identifiers of a message resource URI.
@@ -16,7 +16,7 @@ type MessageRef = uri.MessageRef
 var ErrInvalidURI = errors.Define(
 	"morningmcp.invalid_uri",
 	errors.InvalidArgument,
-	"Invalid Morning resource URI",
+	"Invalid morning resource URI",
 	"Use morning://channels/{channelId}/sessions/{sessionId}/messages/{messageId} with each opaque ID percent-encoded.",
 )
 

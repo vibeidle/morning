@@ -15,12 +15,15 @@ import { instanceKeys, morningQuery } from "@/lib/instance";
 import { useTheme, type ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { adminSystemChinese, adminSystemEnglish } from "@/locales/admin-system";
+import { formatMessage } from "@/locales/format-message";
 import { type WebLocale } from "@/locales/locale-state";
 import { useLocale } from "@/locales/runtime";
 import { shellText } from "@/locales/library";
 import { MCPGatewaySection } from "./mcp-gateway-section";
 
 const serverFixedListenerReason = "MORNING_HTTP_ADDR fixes the HTTP listener; change the environment and restart to use the sharing switch.";
+const ipv4LoopbackPattern = /^127(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+const maxCollapsedAddresses = 3;
 
 export function trimOrigin(url?: string): string {
   return (url ?? "").trim().replace(/\/+$/, "");
@@ -30,10 +33,10 @@ export function isLoopbackHostname(hostname: string): boolean {
   const normalized = hostname.trim().toLowerCase();
   return (
     normalized === "" ||
-    normalized === "127.0.0.1" ||
     normalized === "localhost" ||
     normalized === "::1" ||
-    normalized === "[::1]"
+    normalized === "[::1]" ||
+    ipv4LoopbackPattern.test(normalized)
   );
 }
 
@@ -225,11 +228,13 @@ export function GeneralSettingsPanel() {
 }
 
 export function LANSharingSection({ initial }: { initial: Schemas["http.LANSharingResp"] }) {
+  const locale = useLocale();
   const copy = useSystemText();
   const queryClient = useQueryClient();
   const query = useQuery(adminLANSharingQuery(initial));
   const sharing = query.data;
   const [portDraft, setPortDraft] = useState<string>();
+  const [addressesExpanded, setAddressesExpanded] = useState(false);
   const appWindow = hasLocalAdministrator();
   const browserQuery = useQuery({
     queryKey: adminKeys.desktopBrowserAddress(),
@@ -250,8 +255,10 @@ export function LANSharingSection({ initial }: { initial: Schemas["http.LANShari
         setPortDraft(undefined);
         toast.success(copy.httpPortSaved);
       } else if (variables.httpEnabled !== undefined) {
+        setAddressesExpanded(false);
         toast.success(data.httpEnabled ? copy.httpGatewayTurnedOn : copy.httpGatewayTurnedOff);
       } else if (variables.enabled !== undefined) {
+        setAddressesExpanded(false);
         toast.success(data.enabled ? copy.listenScopeLANSaved : copy.listenScopeLocalSaved);
       }
     },
@@ -278,98 +285,164 @@ export function LANSharingSection({ initial }: { initial: Schemas["http.LANShari
     (url) => !isLoopbackOrigin(url),
   );
 
-  const renderLANPills = (urls: string[]) => (
-    urls.length > 0 ? (
-      <div className="flex flex-wrap items-center gap-2">
-        {urls.map((url) => (
-          <div key={url} className="inline-flex max-w-full items-center gap-1 rounded-control border bg-muted/60 px-2 py-0.5 text-xs">
-            <a href={url} className="break-all font-mono underline">{url}</a>
-            <CopyButton value={url} label={copy.copyAddress} className="size-6 shrink-0" />
-          </div>
-        ))}
-      </div>
-    ) : (
-      <p className="text-xs text-muted-foreground">{copy.noLANAddress}</p>
-    )
-  );
+  type AddressEntry =
+    | { kind: "desktop-local"; url: string; rawAddress: string; group: "local" }
+    | { kind: "web-local"; url: string; group: "local" }
+    | { kind: "lan"; url: string; group: "lan" };
+
+  const tagWidthClass = locale === "zh-Hans" ? "min-w-12" : "min-w-[5.75rem]";
+  const foldOffsetClass = locale === "zh-Hans" ? "ml-12" : "ml-[5.75rem]";
 
   const addressArea = (() => {
     if (!sharing.httpEnabled) return null;
+    const entries: AddressEntry[] = [];
+    let desktopStatus: ReactNode = null;
+    let emptyLANNotice = false;
+
     if (appWindow) {
-      return (
-        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
-          {desktopLocalOrigin && !browserResult?.error ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex max-w-full items-center gap-1 rounded-control border bg-muted/60 px-2 py-0.5 text-xs">
-                <code className="break-all font-mono text-foreground">{desktopLocalOrigin}</code>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="size-6 shrink-0"
-                  aria-label={copy.copyLocalAddress}
-                  title={copy.copy}
-                  onClick={async () => {
-                    try {
-                      await copyBrowserAddress(browserResult!.address);
-                      toast.success(copy.copied);
-                    } catch (err) {
-                      toast.error(errorMessage(err));
-                    }
-                  }}
-                >
-                  <Copy className="size-3.5" aria-hidden />
-                </Button>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="gap-1.5"
-                onClick={() => { void openBrowserAddress(browserResult!.address); }}
-              >
-                <ExternalLink className="size-3.5" aria-hidden />
-                {copy.openInBrowser}
-              </Button>
-            </div>
-          ) : browserQuery.error || browserResult?.error ? (
-            <p role="alert" className="break-words text-sm text-destructive">
-              {browserQuery.error ? errorMessage(browserQuery.error) : browserResult?.error}
-            </p>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              {browserQuery.isPending ? copy.readingAddress : copy.addressUnavailable}
-            </p>
-          )}
-          {sharing.enabled && renderLANPills(lanURLs)}
-        </div>
-      );
+      if (desktopLocalOrigin && !browserResult?.error) {
+        entries.push({ kind: "desktop-local", url: desktopLocalOrigin, rawAddress: browserResult!.address, group: "local" });
+      } else if (browserQuery.error || browserResult?.error) {
+        desktopStatus = (
+          <p role="alert" className="break-words text-sm text-destructive">
+            {browserQuery.error ? errorMessage(browserQuery.error) : browserResult?.error}
+          </p>
+        );
+      } else {
+        desktopStatus = (
+          <p className="text-xs text-muted-foreground">
+            {browserQuery.isPending ? copy.readingAddress : copy.addressUnavailable}
+          </p>
+        );
+      }
+      if (sharing.enabled) {
+        if (lanURLs.length > 0) {
+          for (const url of lanURLs) {
+            entries.push({ kind: "lan", url, group: "lan" });
+          }
+        } else {
+          emptyLANNotice = true;
+        }
+      }
+    } else if (!loopbackClient) {
+      if (remoteReachableURLs.length > 0) {
+        for (const url of remoteReachableURLs) {
+          entries.push({ kind: "lan", url, group: "lan" });
+        }
+      } else {
+        emptyLANNotice = true;
+      }
+    } else {
+      if (webLocalOrigin) {
+        entries.push({ kind: "web-local", url: webLocalOrigin, group: "local" });
+      }
+      if (sharing.enabled) {
+        const extraLANURLs = lanURLs.filter((url) => url !== webLocalOrigin);
+        if (extraLANURLs.length > 0) {
+          for (const url of extraLANURLs) {
+            entries.push({ kind: "lan", url, group: "lan" });
+          }
+        } else {
+          emptyLANNotice = true;
+        }
+      }
     }
-    if (!loopbackClient) {
-      return renderLANPills(remoteReachableURLs);
+
+    if (entries.length === 0 && !desktopStatus && !emptyLANNotice) {
+      return null;
     }
-    if (!sharing.enabled) {
-      return webLocalOrigin ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex max-w-full items-center gap-1 rounded-control border bg-muted/60 px-2 py-0.5 text-xs">
-            <code className="break-all font-mono text-foreground">{webLocalOrigin}</code>
-            <CopyButton value={webLocalOrigin} label={copy.copyLocalAddress} className="size-6 shrink-0" />
-          </div>
-        </div>
-      ) : null;
-    }
-    const extraLANURLs = lanURLs.filter((url) => url !== webLocalOrigin);
+
+    const firstLANIndex = entries.findIndex((entry) => entry.group === "lan");
+    const hasOverflow = entries.length > maxCollapsedAddresses;
+    const visibleEntries = hasOverflow && !addressesExpanded ? entries.slice(0, maxCollapsedAddresses) : entries;
+    const hiddenCount = entries.length - maxCollapsedAddresses;
+    const expandLabel = hiddenCount === 1
+      ? copy.showMoreAddressOne
+      : formatMessage(copy.showMoreAddresses, { count: hiddenCount });
+
     return (
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
-        {webLocalOrigin && (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex max-w-full items-center gap-1 rounded-control border bg-muted/60 px-2 py-0.5 text-xs">
-              <code className="break-all font-mono text-foreground">{webLocalOrigin}</code>
-              <CopyButton value={webLocalOrigin} label={copy.copyLocalAddress} className="size-6 shrink-0" />
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] justify-items-start gap-0.5">
+        {desktopStatus}
+        {visibleEntries.map((entry, idx) => {
+          const tagText = entry.group === "local"
+            ? copy.listenScopeLocal
+            : idx === firstLANIndex
+              ? copy.listenScopeLAN
+              : "";
+          return (
+            <div key={`${entry.kind}:${entry.url}`} className="flex min-h-6 max-w-full flex-wrap items-center gap-x-1 gap-y-0.5">
+              <span
+                className={cn(tagWidthClass, "shrink-0 text-xs text-muted-foreground")}
+                aria-hidden={tagText === "" || undefined}
+              >
+                {tagText}
+              </span>
+              {entry.kind === "desktop-local" ? (
+                <>
+                  <code className="break-all font-mono text-xs text-foreground">{entry.url}</code>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+                    aria-label={copy.copyLocalAddress}
+                    title={copy.copy}
+                    onClick={async () => {
+                      try {
+                        await copyBrowserAddress(entry.rawAddress);
+                        toast.success(copy.copied);
+                      } catch (err) {
+                        toast.error(errorMessage(err));
+                      }
+                    }}
+                  >
+                    <Copy className="size-3.5" aria-hidden />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="ml-1 h-6 gap-1.5 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+                    onClick={() => { void openBrowserAddress(entry.rawAddress); }}
+                  >
+                    <ExternalLink className="size-3.5" aria-hidden />
+                    {copy.openInBrowser}
+                  </Button>
+                </>
+              ) : entry.kind === "web-local" ? (
+                <>
+                  <code className="break-all font-mono text-xs text-foreground">{entry.url}</code>
+                  <CopyButton value={entry.url} label={copy.copyLocalAddress} className="size-6 shrink-0 text-muted-foreground hover:text-foreground" />
+                </>
+              ) : (
+                <>
+                  <a href={entry.url} className="break-all font-mono text-xs text-foreground underline-offset-3 hover:underline">
+                    {entry.url}
+                  </a>
+                  <CopyButton value={entry.url} label={copy.copyAddress} className="size-6 shrink-0 text-muted-foreground hover:text-foreground" />
+                </>
+              )}
             </div>
-          </div>
+          );
+        })}
+        {hasOverflow && (
+          <button
+            type="button"
+            aria-expanded={addressesExpanded}
+            onClick={() => setAddressesExpanded((prev) => !prev)}
+            className={cn(
+              foldOffsetClass,
+              "inline-flex min-h-6 items-center rounded-sm text-xs text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+            )}
+          >
+            {addressesExpanded ? copy.showLessAddresses : expandLabel}
+          </button>
         )}
-        {renderLANPills(extraLANURLs)}
+        {emptyLANNotice && (
+          <p className={cn(entries.length > 0 && foldOffsetClass, "text-xs text-muted-foreground")}>
+            {copy.noLANAddress}
+          </p>
+        )}
       </div>
     );
   })();

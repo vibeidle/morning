@@ -23,12 +23,12 @@ type remoteToolFlags struct {
 }
 
 func (f *remoteToolFlags) registerPersistent(cmd *cobra.Command) {
-	cmd.PersistentFlags().StringVar(&f.url, "url", "", "Remote Morning HTTP gateway origin (http://host[:port] or https://host[:port])")
+	cmd.PersistentFlags().StringVar(&f.url, "url", "", "Remote morning HTTP gateway origin (http://host[:port] or https://host[:port])")
 	cmd.PersistentFlags().StringVar(&f.apiKey, "api-key", "", "Administrator API key for --url (defaults to MORNING_API_KEY when --url is set)")
 }
 
 func (f *remoteToolFlags) register(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&f.url, "url", "", "Remote Morning HTTP gateway origin (http://host[:port] or https://host[:port])")
+	cmd.Flags().StringVar(&f.url, "url", "", "Remote morning HTTP gateway origin (http://host[:port] or https://host[:port])")
 	cmd.Flags().StringVar(&f.apiKey, "api-key", "", "Administrator API key for --url (defaults to MORNING_API_KEY when --url is set)")
 }
 
@@ -40,7 +40,7 @@ func (f *remoteToolFlags) connect(cmd *cobra.Command, started *bool, localConnec
 	if !urlFlagSet && rawURL == "" {
 		if apiKeyFlagSet {
 			return nil, cliFailure{
-				err:  errors.ErrInvalidArgument.New("--api-key requires --url; omit both to connect through the local Morning socket."),
+				err:  errors.ErrInvalidArgument.New("--api-key requires --url; omit both to connect through the local morning socket."),
 				code: 2,
 			}
 		}

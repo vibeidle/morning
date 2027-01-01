@@ -293,7 +293,9 @@ it("hides 127.0.0.1 and displays all reachable LAN/public addresses when opened 
     expect(prompt).toContain("https://morning.example.com/mcp");
     expect(prompt).toContain("http://192.168.1.10:5031/mcp");
     expect(prompt).toContain("http://100.64.2.15:5031/mcp");
-    expect(prompt).toContain("GET https://morning.example.com/api/v1/mcp/skill");
+    expect(prompt).toContain("https://morning.example.com/SKILL.md");
+    expect(prompt).not.toContain("/api/v1/mcp/skill");
+    expect(prompt).not.toContain("Morning");
     expect(prompt).toContain("Authorization: Bearer mk_existing_mcp_secret");
     query.clear();
   } finally {
@@ -356,9 +358,12 @@ it("creates MCP admin key and copies prompt when only readOnly MORNING_ADMIN_KEY
   expect(fullPrompt).toContain("http://192.168.1.10:5031/mcp");
   expect(fullPrompt).toContain("http://100.64.2.15:5031/mcp");
   expect(fullPrompt).toContain("Authorization: Bearer mk_created_admin_secret");
-  expect(fullPrompt).toContain("GET http://127.0.0.1:5031/api/v1/mcp/skill");
+  expect(fullPrompt).toContain("http://127.0.0.1:5031/SKILL.md");
+  expect(fullPrompt).not.toContain("/api/v1/mcp/skill");
+  expect(fullPrompt).not.toContain("Morning");
   expect(fullPrompt).toContain("morning skill print");
   expect(fullPrompt).toContain("NO_PROXY=127.0.0.1,localhost");
+  expect(container.textContent).not.toContain("Morning");
 
   const modeGroup = screen.getByRole("radiogroup", { name: "工具模式" });
   expect(screen.getByText(/直接暴露全部内置工具/)).toBeTruthy();
@@ -374,10 +379,18 @@ it("creates MCP admin key and copies prompt when only readOnly MORNING_ADMIN_KEY
   expect(onDemandPrompt).toContain("端点：http://127.0.0.1:5031/mcp?tools=on-demand");
   expect(onDemandPrompt).toContain("http://192.168.1.10:5031/mcp?tools=on-demand");
   expect(onDemandPrompt).toContain("http://100.64.2.15:5031/mcp?tools=on-demand");
+  expect(onDemandPrompt).not.toContain("Morning");
   expect(toastSuccess).toHaveBeenCalledWith("已复制配置提示词（使用密钥 MCP）");
 
   act(() => chooseLocale("en"));
   expect(container.textContent).not.toMatch(/[\u3400-\u9fff]/);
+  expect(container.textContent).not.toContain("Morning");
+  fireEvent.click(screen.getByRole("button", { name: "Copy Setup Prompt" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(3));
+  const enPrompt = writeText.mock.calls[2][0] as string;
+  expect(enPrompt).toContain("http://127.0.0.1:5031/SKILL.md");
+  expect(enPrompt).not.toContain("/api/v1/mcp/skill");
+  expect(enPrompt).not.toContain("Morning");
   query.clear();
 });
 
@@ -600,6 +613,140 @@ it("disables Copy Setup Prompt and avoids loopback fallback on a non-loopback ho
 
     fireEvent.click(copyBtn);
     expect(writeText).not.toHaveBeenCalled();
+    query.clear();
+  } finally {
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+  }
+});
+
+it("renders frameless aligned address rows with first-row group tags and collapses overflow past 3 addresses", async () => {
+  mockNetworkReads({
+    sharing: {
+      enabled: true,
+      httpEnabled: true,
+      canToggleHTTP: true,
+      port: 4128,
+      readOnly: false,
+      localURL: "http://127.0.0.1:4128",
+      publicURL: "http://192.168.1.42:4128",
+      lanURLs: [
+        "http://192.168.1.42:4128",
+        "http://100.71.121.75:4128",
+        "http://10.0.8.42:4128",
+        "http://172.20.10.42:4128",
+      ],
+      listening: true,
+    },
+    apiKeys: [makeKey({ id: "key_mcp_fold", name: "MCP", key: "mk_fold_secret" })],
+  });
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderGateway(query);
+
+  const scopeHeading = await screen.findByRole("heading", { level: 2, name: "访问范围" });
+  const scopeSection = scopeHeading.closest("section")!;
+  expect(within(scopeSection).getByText("http://127.0.0.1:4128")).toBeTruthy();
+  expect(within(scopeSection).getByRole("link", { name: "http://192.168.1.42:4128" })).toBeTruthy();
+  expect(within(scopeSection).getByRole("link", { name: "http://100.71.121.75:4128" })).toBeTruthy();
+  expect(within(scopeSection).queryByRole("link", { name: "http://10.0.8.42:4128" })).toBeNull();
+  expect(within(scopeSection).queryByRole("link", { name: "http://172.20.10.42:4128" })).toBeNull();
+
+  const localTags = within(scopeSection).getAllByText("本机").filter((el) => el.tagName === "SPAN");
+  const lanTags = within(scopeSection).getAllByText("局域网").filter((el) => el.tagName === "SPAN");
+  expect(localTags).toHaveLength(1);
+  expect(lanTags).toHaveLength(1);
+
+  const expandBtn = within(scopeSection).getByRole("button", { name: "展开其余 2 个地址" });
+  expect(expandBtn.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(expandBtn);
+
+  expect(within(scopeSection).getByRole("link", { name: "http://10.0.8.42:4128" })).toBeTruthy();
+  expect(within(scopeSection).getByRole("link", { name: "http://172.20.10.42:4128" })).toBeTruthy();
+  expect(within(scopeSection).getAllByText("局域网").filter((el) => el.tagName === "SPAN")).toHaveLength(1);
+
+  const collapseBtn = within(scopeSection).getByRole("button", { name: "收起" });
+  expect(collapseBtn.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(collapseBtn);
+  expect(within(scopeSection).queryByRole("link", { name: "http://10.0.8.42:4128" })).toBeNull();
+
+  act(() => chooseLocale("en"));
+  expect(within(scopeSection).getByRole("button", { name: "Show 2 more addresses" })).toBeTruthy();
+  expect(within(scopeSection).getAllByText("This device").filter((el) => el.tagName === "SPAN")).toHaveLength(1);
+  expect(within(scopeSection).getAllByText("Local network").filter((el) => el.tagName === "SPAN")).toHaveLength(1);
+  query.clear();
+});
+
+it("deduplicates synchronous double-clicks on Create Key & Copy Prompt to a single POST request", async () => {
+  const sharing: SharingState = {
+    enabled: false,
+    httpEnabled: true,
+    canToggleHTTP: true,
+    port: 5031,
+    readOnly: false,
+    publicURL: "http://127.0.0.1:5031",
+    localURL: "http://127.0.0.1:5031",
+    listening: true,
+  };
+  let apiKeys: APIKey[] = [];
+  vi.spyOn(client, "GET").mockImplementation(async (path: string) => {
+    if (path === "/api/v1/system-settings") return ok({ version: "1.2.3", jwtConfigured: true, restartRequired: false, lanSharing: sharing });
+    if (path === "/api/v1/lan-sharing") return ok(sharing);
+    if (path === "/api/v1/apikeys") return ok({ items: apiKeys, pagination: { hasMoreAfter: false } });
+    return ok({});
+  });
+  let resolvePost!: (value: unknown) => void;
+  const post = vi.spyOn(client, "POST").mockImplementation(
+    () => new Promise((resolve) => { resolvePost = resolve; }) as never,
+  );
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  vi.spyOn(toast, "success").mockImplementation(() => "toast");
+
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderGateway(query);
+
+  const createBtn = await screen.findByRole("button", { name: "创建密钥并复制提示词" });
+  fireEvent.click(createBtn);
+  fireEvent.click(createBtn);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+
+  const created = makeKey({ id: "key_sync_guard", name: "MCP", key: "mk_sync_secret" });
+  apiKeys = [created];
+  resolvePost(ok(created));
+  expect(await screen.findByRole("button", { name: "复制配置提示词" })).toBeTruthy();
+  expect(post).toHaveBeenCalledTimes(1);
+  query.clear();
+});
+
+it("treats full 127.0.0.0/8 addresses like 127.0.0.2 as loopback and excludes them on non-loopback hosts", async () => {
+  const originalLocation = window.location;
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: new URL("http://192.168.1.99:5031/admin/network"),
+  });
+  try {
+    mockNetworkReads({
+      sharing: {
+        enabled: true,
+        httpEnabled: true,
+        canToggleHTTP: false,
+        port: 5031,
+        readOnly: false,
+        localURL: "http://127.0.0.1:5031",
+        publicURL: "http://127.0.0.2:5031",
+        lanURLs: ["http://127.0.0.2:5031"],
+        listening: true,
+      },
+      apiKeys: [makeKey({ id: "key_mcp_127_2", name: "MCP", key: "mk_127_2_secret" })],
+    });
+
+    const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderGateway(query);
+
+    const copyBtn = (await screen.findByRole("button", { name: "复制配置提示词" })) as HTMLButtonElement;
+    expect(copyBtn.disabled).toBe(true);
+    expect(screen.queryByText(/127\.0\.0\.2/)).toBeNull();
+    expect(screen.getByText("当前无可用的 HTTP 接入地址。")).toBeTruthy();
     query.clear();
   } finally {
     Object.defineProperty(window, "location", { configurable: true, value: originalLocation });

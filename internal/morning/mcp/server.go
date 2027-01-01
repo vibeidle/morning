@@ -25,7 +25,7 @@ import (
 type Mode string
 
 const (
-	// ModeFull flattens authorized Morning built-in tools (underscore aliases) alongside search, call, and execute.
+	// ModeFull flattens authorized morning built-in tools (underscore aliases) alongside search, call, and execute.
 	ModeFull Mode = "full"
 	// ModeCompact exposes only search, call, and execute for minimal context consumption.
 	ModeCompact Mode = "compact"
@@ -41,7 +41,7 @@ const (
 	executeInputSchema = `{"type":"object","required":["code"],"properties":{"code":{"type":"string"},"input":{}}}`
 )
 
-// MaxRequestBodyBytes exceeds Morning's largest catalog envelope (plugin.install / table.batch / doc.write)
+// MaxRequestBodyBytes exceeds morning's largest catalog envelope (plugin.install / table.batch / doc.write)
 // plus JSON-RPC framing overhead while individual tool calls enforce model.LibraryEnvelopeLimit.
 func MaxRequestBodyBytes() int64 {
 	return max(
@@ -74,8 +74,8 @@ type Config struct {
 
 type httpRequestCtxKey struct{}
 
-// NewHTTPHandler constructs Morning's stateless Streamable HTTP MCP handler with
-// reverse-proxy compatibility, raised body limits matching Morning's envelope budgets,
+// NewHTTPHandler constructs morning's stateless Streamable HTTP MCP handler with
+// reverse-proxy compatibility, raised body limits matching morning's envelope budgets,
 // and request-context propagation across all negotiated MCP protocol versions.
 func NewHTTPHandler(getServer func(*http.Request) *sdkmcp.Server) http.Handler {
 	inner := sdkmcp.NewStreamableHTTPHandler(getServer, &sdkmcp.StreamableHTTPOptions{
@@ -115,7 +115,7 @@ func propagateHTTPRequestCancellation(next sdkmcp.MethodHandler) sdkmcp.MethodHa
 func NewServer(cfg Config) *sdkmcp.Server {
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{
 		Name:    "morning",
-		Title:   "Morning",
+		Title:   "morning",
 		Version: cmp.Or(cfg.Version, version.Current()),
 	}, &sdkmcp.ServerOptions{
 		Instructions: Instructions,
@@ -286,8 +286,8 @@ func registerBuiltinTools(server *sdkmcp.Server, catalog Catalog, logger *zerolo
 func registerMessageResource(server *sdkmcp.Server, reader MessageReader) {
 	server.AddResourceTemplate(&sdkmcp.ResourceTemplate{
 		Name:        "message",
-		Title:       "Morning Message",
-		Description: "Read a single Morning message by its canonical morning://channels/{channelId}/sessions/{sessionId}/messages/{messageId} URI. Each opaque ID component must be independently percent-encoded.",
+		Title:       "morning message",
+		Description: "Read a single morning message by its canonical morning://channels/{channelId}/sessions/{sessionId}/messages/{messageId} URI. Each opaque ID component must be independently percent-encoded.",
 		MIMEType:    "application/json",
 		URITemplate: MessageResourceTemplate,
 	}, func(ctx context.Context, req *sdkmcp.ReadResourceRequest) (*sdkmcp.ReadResourceResult, error) {

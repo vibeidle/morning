@@ -72,61 +72,61 @@ func TestMCPEndpointClearsFixedHTTPWriteDeadline(t *testing.T) {
 	}
 }
 
-func TestGetMCPSkillEndpointAuthAndParity(t *testing.T) {
+func TestPublicSkillMarkdownEndpointAndLegacyRemoval(t *testing.T) {
 	t.Parallel()
 	admin := auth.NewAPIKeyPrincipal(auth.APIKeyGrant{ID: "key_admin_skill", Admin: true})
-	member := auth.NewAPIKeyPrincipal(auth.APIKeyGrant{ID: "key_member_skill", Admin: false})
 	authentication, err := auth.New(baseconf.AuthConfig{CookieName: "mcp-skill-test"}, "", auth.Verifiers{
 		Bearer: func(_ context.Context, token string) (*auth.Principal, error) {
-			switch token {
-			case "admin-token":
+			if token == "admin-token" {
 				return admin, nil
-			case "member-token":
-				return member, nil
-			default:
-				return nil, errors.ErrUnauthenticated
 			}
+			return nil, errors.ErrUnauthenticated
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{engine: gin.New(), auth: authentication}
+	svc := &Service{
+		engine: newEngine(&xlog.Loggers{Service: zerolog.Nop()}, nil),
+		auth:   authentication,
+	}
+	svc.initPublicRouter()
 	svc.initAPIRouter()
+	svc.initFallbackRouter()
 
-	unauth := httptest.NewRecorder()
-	svc.engine.ServeHTTP(unauth, httptest.NewRequest(http.MethodGet, "/api/v1/mcp/skill", nil))
-	if unauth.Code != http.StatusUnauthorized {
-		t.Fatalf("unauthenticated status=%d want 401", unauth.Code)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		rec := httptest.NewRecorder()
+		svc.engine.ServeHTTP(rec, httptest.NewRequest(method, "/SKILL.md", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s /SKILL.md status=%d want 200", method, rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); got != "text/markdown; charset=utf-8" {
+			t.Fatalf("%s /SKILL.md Content-Type=%q want text/markdown; charset=utf-8", method, got)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+			t.Fatalf("%s /SKILL.md Cache-Control=%q want no-cache", method, got)
+		}
+		if got := rec.Header().Get("Referrer-Policy"); got != "no-referrer" {
+			t.Fatalf("%s /SKILL.md Referrer-Policy=%q want no-referrer", method, got)
+		}
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Fatalf("%s /SKILL.md X-Content-Type-Options=%q want nosniff", method, got)
+		}
+		if method == http.MethodHead {
+			if rec.Body.Len() != 0 {
+				t.Fatalf("HEAD /SKILL.md returned body len=%d want 0", rec.Body.Len())
+			}
+		} else if rec.Body.String() != morningmcp.SkillMarkdown() {
+			t.Fatalf("GET /SKILL.md mismatch: got %d bytes, want %d bytes", rec.Body.Len(), len(morningmcp.SkillMarkdown()))
+		}
 	}
 
-	nonAdminReq := httptest.NewRequest(http.MethodGet, "/api/v1/mcp/skill", nil)
-	nonAdminReq.Header.Set("Authorization", "Bearer member-token")
-	nonAdmin := httptest.NewRecorder()
-	svc.engine.ServeHTTP(nonAdmin, nonAdminReq)
-	if nonAdmin.Code != http.StatusForbidden {
-		t.Fatalf("non-admin status=%d want 403", nonAdmin.Code)
-	}
-
-	adminReq := httptest.NewRequest(http.MethodGet, "/api/v1/mcp/skill", nil)
-	adminReq.Header.Set("Authorization", "Bearer admin-token")
-	adminRec := httptest.NewRecorder()
-	svc.engine.ServeHTTP(adminRec, adminReq)
-	if adminRec.Code != http.StatusOK {
-		t.Fatalf("admin status=%d body=%s", adminRec.Code, adminRec.Body.String())
-	}
-	if adminRec.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("Cache-Control=%q want no-store", adminRec.Header().Get("Cache-Control"))
-	}
-	var payload struct {
-		Code string       `json:"code"`
-		Data MCPSkillResp `json:"data"`
-	}
-	if err := json.Unmarshal(adminRec.Body.Bytes(), &payload); err != nil {
-		t.Fatal(err)
-	}
-	if payload.Code != "ok" || payload.Data.Content != morningmcp.SkillMarkdown() || strings.TrimSpace(payload.Data.Content) == "" {
-		t.Fatalf("skill response mismatch: code=%q len=%d want=%d", payload.Code, len(payload.Data.Content), len(morningmcp.SkillMarkdown()))
+	legacyReq := httptest.NewRequest(http.MethodGet, "/api/v1/mcp/skill", nil)
+	legacyReq.Header.Set("Authorization", "Bearer admin-token")
+	legacyRec := httptest.NewRecorder()
+	svc.engine.ServeHTTP(legacyRec, legacyReq)
+	if legacyRec.Code != http.StatusNotFound {
+		t.Fatalf("GET /api/v1/mcp/skill status=%d want 404 (body=%s)", legacyRec.Code, legacyRec.Body.String())
 	}
 }
 
