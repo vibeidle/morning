@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Lock } from "lucide-react";
+import { Copy, ExternalLink, Lock } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { CopyButton, TechInfo } from "@/components/common";
@@ -21,6 +21,41 @@ import { shellText } from "@/locales/library";
 import { MCPGatewaySection } from "./mcp-gateway-section";
 
 const serverFixedListenerReason = "MORNING_HTTP_ADDR fixes the HTTP listener; change the environment and restart to use the sharing switch.";
+
+export function trimOrigin(url?: string): string {
+  return (url ?? "").trim().replace(/\/+$/, "");
+}
+
+export function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase();
+  return (
+    normalized === "" ||
+    normalized === "127.0.0.1" ||
+    normalized === "localhost" ||
+    normalized === "::1" ||
+    normalized === "[::1]"
+  );
+}
+
+export function isLoopbackOrigin(origin: string): boolean {
+  try {
+    return isLoopbackHostname(new URL(origin).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function dedupeOrigins(values: (string | undefined)[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    const normalized = trimOrigin(raw);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized);
+  }
+  return out;
+}
 
 export function SettingsGroup({ children, className }: { children: ReactNode; className?: string }) {
   return (
@@ -195,6 +230,13 @@ export function LANSharingSection({ initial }: { initial: Schemas["http.LANShari
   const query = useQuery(adminLANSharingQuery(initial));
   const sharing = query.data;
   const [portDraft, setPortDraft] = useState<string>();
+  const appWindow = hasLocalAdministrator();
+  const browserQuery = useQuery({
+    queryKey: adminKeys.desktopBrowserAddress(),
+    queryFn: () => browserAddress(),
+    enabled: appWindow && sharing.httpEnabled,
+    retry: false,
+  });
 
   const update = useMutation({
     mutationFn: (body: Schemas["http.UpdateLANSharingReq"]) =>
@@ -226,21 +268,117 @@ export function LANSharingSection({ initial }: { initial: Schemas["http.LANShari
   const portUnchanged = portValid && parsedPort === sharing.port;
   const controlsDisabled = sharing.readOnly || update.isPending || query.isError;
 
-  const lanURLs = sharing.lanURLs ?? [];
-  const addressPills = sharing.httpEnabled && sharing.enabled ? (
-    lanURLs.length > 0 ? (
+  const hostname = typeof window !== "undefined" ? window.location.hostname : "";
+  const loopbackClient = isLoopbackHostname(hostname);
+  const lanURLs = dedupeOrigins(sharing.lanURLs ?? []);
+  const browserResult = browserQuery.data;
+  const desktopLocalOrigin = browserResult?.address ? trimOrigin(browserResult.address) : "";
+  const webLocalOrigin = trimOrigin(sharing.localURL) || (!sharing.enabled ? trimOrigin(sharing.publicURL) : "");
+  const remoteReachableURLs = dedupeOrigins([sharing.publicURL, ...(sharing.lanURLs ?? [])]).filter(
+    (url) => !isLoopbackOrigin(url),
+  );
+
+  const renderLANPills = (urls: string[]) => (
+    urls.length > 0 ? (
       <div className="flex flex-wrap items-center gap-2">
-        {lanURLs.map((url) => (
-          <div key={url} className="inline-flex items-center gap-1 rounded-control border bg-muted/60 px-2 py-0.5 text-xs">
+        {urls.map((url) => (
+          <div key={url} className="inline-flex max-w-full items-center gap-1 rounded-control border bg-muted/60 px-2 py-0.5 text-xs">
             <a href={url} className="break-all font-mono underline">{url}</a>
-            <CopyButton value={url} label={copy.copyAddress} className="size-6" />
+            <CopyButton value={url} label={copy.copyAddress} className="size-6 shrink-0" />
           </div>
         ))}
       </div>
     ) : (
       <p className="text-xs text-muted-foreground">{copy.noLANAddress}</p>
     )
-  ) : null;
+  );
+
+  const addressArea = (() => {
+    if (!sharing.httpEnabled) return null;
+    if (appWindow) {
+      return (
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
+          {desktopLocalOrigin && !browserResult?.error ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex max-w-full items-center gap-1 rounded-control border bg-muted/60 px-2 py-0.5 text-xs">
+                <code className="break-all font-mono text-foreground">{desktopLocalOrigin}</code>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-6 shrink-0"
+                  aria-label={copy.copyLocalAddress}
+                  title={copy.copy}
+                  onClick={async () => {
+                    try {
+                      await copyBrowserAddress(browserResult!.address);
+                      toast.success(copy.copied);
+                    } catch (err) {
+                      toast.error(errorMessage(err));
+                    }
+                  }}
+                >
+                  <Copy className="size-3.5" aria-hidden />
+                </Button>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => { void openBrowserAddress(browserResult!.address); }}
+              >
+                <ExternalLink className="size-3.5" aria-hidden />
+                {copy.openInBrowser}
+              </Button>
+            </div>
+          ) : browserQuery.error || browserResult?.error ? (
+            <p role="alert" className="break-words text-sm text-destructive">
+              {browserQuery.error ? errorMessage(browserQuery.error) : browserResult?.error}
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {browserQuery.isPending ? copy.readingAddress : copy.addressUnavailable}
+            </p>
+          )}
+          {sharing.enabled && renderLANPills(lanURLs)}
+        </div>
+      );
+    }
+    if (!loopbackClient) {
+      return renderLANPills(remoteReachableURLs);
+    }
+    if (!sharing.enabled) {
+      return webLocalOrigin ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex max-w-full items-center gap-1 rounded-control border bg-muted/60 px-2 py-0.5 text-xs">
+            <code className="break-all font-mono text-foreground">{webLocalOrigin}</code>
+            <CopyButton value={webLocalOrigin} label={copy.copyLocalAddress} className="size-6 shrink-0" />
+          </div>
+        </div>
+      ) : null;
+    }
+    const extraLANURLs = lanURLs.filter((url) => url !== webLocalOrigin);
+    return (
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
+        {webLocalOrigin && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex max-w-full items-center gap-1 rounded-control border bg-muted/60 px-2 py-0.5 text-xs">
+              <code className="break-all font-mono text-foreground">{webLocalOrigin}</code>
+              <CopyButton value={webLocalOrigin} label={copy.copyLocalAddress} className="size-6 shrink-0" />
+            </div>
+          </div>
+        )}
+        {renderLANPills(extraLANURLs)}
+      </div>
+    );
+  })();
+
+  const scopeDescription = !sharing.httpEnabled
+    ? copy.listenScopeOffHint
+    : sharing.enabled
+      ? copy.listenScopeHint
+      : copy.listenScopeLocalHint;
 
   const scopeOptions: { value: "local" | "lan"; label: string }[] = [
     { value: "local", label: copy.listenScopeLocal },
@@ -315,7 +453,7 @@ export function LANSharingSection({ initial }: { initial: Schemas["http.LANShari
 
       <SettingsRow
         title={copy.listenScope}
-        description={copy.listenScopeHint}
+        description={scopeDescription}
         control={
           <div
             role="radiogroup"
@@ -349,45 +487,9 @@ export function LANSharingSection({ initial }: { initial: Schemas["http.LANShari
           </div>
         }
       >
-        {addressPills}
+        {addressArea}
       </SettingsRow>
-
-      <BrowserAccessSection httpEnabled={sharing.httpEnabled} />
     </>
-  );
-}
-
-export function BrowserAccessSection({ httpEnabled = true }: { httpEnabled?: boolean }) {
-  const copy = useSystemText();
-  const appWindow = hasLocalAdministrator();
-  const query = useQuery({
-    queryKey: adminKeys.desktopBrowserAddress(),
-    queryFn: () => browserAddress(),
-    enabled: appWindow && httpEnabled,
-    retry: false,
-  });
-  if (!appWindow || !httpEnabled) return null;
-  const result = query.data;
-  return (
-    <SettingsRow
-      title={copy.browserAccess}
-      description={result?.address || (query.isPending ? copy.readingAddress : copy.addressUnavailable)}
-      control={result?.address && !result.error && (
-        <>
-          <Button variant="outline" size="sm" onClick={async () => {
-            try {
-              await copyBrowserAddress(result.address);
-              toast.success(copy.copied);
-            } catch (err) {
-              toast.error(errorMessage(err));
-            }
-          }}>{copy.copy}</Button>
-          <Button variant="outline" size="sm" onClick={() => { void openBrowserAddress(result.address); }}>{copy.openInBrowser}</Button>
-        </>
-      )}
-    >
-      {query.error || result?.error ? <p role="alert" className="break-words text-sm text-destructive">{query.error ? errorMessage(query.error) : result?.error}</p> : null}
-    </SettingsRow>
   );
 }
 

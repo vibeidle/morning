@@ -1,15 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { KeyRound } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { CopyButton } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { ErrorState, LoadError, Skeleton } from "@/components/ui/display";
-import { Field, FormRow, NativeSelect } from "@/components/ui/form";
 import {
   adminAPIKeysSummaryQuery,
   adminKeys,
   adminLANSharingQuery,
-  adminMCPSkillQuery,
 } from "@/lib/admin-queries";
 import { client, errorMessage, unwrap, type APIKey, type Schemas } from "@/lib/api";
 import { copyTextToClipboard } from "@/lib/clipboard";
@@ -17,59 +17,29 @@ import { cn } from "@/lib/utils";
 import { adminSystemChinese, adminSystemEnglish } from "@/locales/admin-system";
 import { formatMessage } from "@/locales/format-message";
 import { useLocale } from "@/locales/runtime";
-import { SettingsRow } from "./general-panel";
+import {
+  dedupeOrigins,
+  isLoopbackHostname,
+  isLoopbackOrigin,
+  SettingsRow,
+  trimOrigin,
+} from "./general-panel";
 
-type MCPMode = "full" | "compact";
+type MCPMode = "full" | "on-demand";
 
-function trimOrigin(url?: string): string {
-  return (url ?? "").trim().replace(/\/+$/, "");
-}
-
-function isLoopbackHostname(hostname: string): boolean {
-  const normalized = hostname.trim().toLowerCase();
-  return (
-    normalized === "" ||
-    normalized === "127.0.0.1" ||
-    normalized === "localhost" ||
-    normalized === "::1" ||
-    normalized === "[::1]"
-  );
-}
-
-function isLoopbackOrigin(origin: string): boolean {
-  try {
-    return isLoopbackHostname(new URL(origin).hostname);
-  } catch {
-    return false;
-  }
-}
-
-function collectMCPBaseURLs(sharing: Schemas["http.LANSharingResp"]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  const push = (raw?: string) => {
-    const value = trimOrigin(raw);
-    if (!value || seen.has(value)) return;
-    seen.add(value);
-    out.push(value);
-  };
-  push(sharing.localURL);
-  push(sharing.publicURL);
-  for (const lan of sharing.lanURLs ?? []) {
-    push(lan);
-  }
-  return out;
+function mcpPathSuffix(mode: MCPMode): string {
+  return mode === "on-demand" ? "/mcp?tools=on-demand" : "/mcp";
 }
 
 function defaultMCPBaseURL(
   sharing: Schemas["http.LANSharingResp"],
-  candidates: string[],
   hostname: string,
 ): string {
+  const candidates = dedupeOrigins([sharing.localURL, sharing.publicURL, ...(sharing.lanURLs ?? [])]);
   if (candidates.length === 0) return "";
   const local = trimOrigin(sharing.localURL);
   const pub = trimOrigin(sharing.publicURL);
-  const lanFirst = (sharing.lanURLs ?? []).map(trimOrigin).find(Boolean) ?? "";
+  const lanFirst = dedupeOrigins(sharing.lanURLs ?? [])[0] ?? "";
   if (!isLoopbackHostname(hostname)) {
     if (pub && candidates.includes(pub) && !isLoopbackOrigin(pub)) return pub;
     if (lanFirst && candidates.includes(lanFirst)) return lanFirst;
@@ -84,21 +54,40 @@ function defaultMCPBaseURL(
 
 function buildSetupPrompt(
   copy: typeof adminSystemEnglish,
+  sharing: Schemas["http.LANSharingResp"],
   baseURL: string,
   mode: MCPMode,
   apiKey: string,
 ): string {
-  const endpoint = `${baseURL}${mode === "compact" ? "/mcp/compact" : "/mcp"}`;
-  const alternate = `${baseURL}${mode === "compact" ? "/mcp" : "/mcp/compact"}`;
-  const alternateNote = mode === "compact" ? copy.mcpPromptAlternateFull : copy.mcpPromptAlternateCompact;
-  return [
+  const suffix = mcpPathSuffix(mode);
+  const alternateSuffix = mcpPathSuffix(mode === "on-demand" ? "full" : "on-demand");
+  const endpoint = `${baseURL}${suffix}`;
+  const alternate = `${baseURL}${alternateSuffix}`;
+  const alternateNote = mode === "on-demand" ? copy.mcpPromptAlternateFull : copy.mcpPromptAlternateOnDemand;
+  const skillURL = `${baseURL}/api/v1/mcp/skill`;
+
+  const lines = [
     copy.mcpPromptIntro,
     formatMessage(copy.mcpPromptEndpointLine, { endpoint }),
     formatMessage(copy.mcpPromptAlternateLine, { alternate, alternateNote }),
+  ];
+
+  if (sharing.enabled) {
+    const remoteOrigins = dedupeOrigins([sharing.publicURL, ...(sharing.lanURLs ?? [])]).filter(
+      (origin) => !isLoopbackOrigin(origin) && origin !== baseURL,
+    );
+    if (remoteOrigins.length > 0) {
+      const remoteEndpoints = remoteOrigins.map((origin) => `${origin}${suffix}`).join(", ");
+      lines.push(formatMessage(copy.mcpPromptRemoteEndpointsLine, { endpoints: remoteEndpoints }));
+    }
+  }
+
+  lines.push(
     formatMessage(copy.mcpPromptAuthLine, { key: apiKey }),
+    formatMessage(copy.mcpPromptSkillLine, { skillURL }),
     copy.mcpPromptProxyLine,
-    copy.mcpPromptSkillLine,
-  ].join("\n");
+  );
+  return lines.join("\n");
 }
 
 export function MCPGatewaySection({ initial }: { initial: Schemas["http.LANSharingResp"] }) {
@@ -109,14 +98,22 @@ export function MCPGatewaySection({ initial }: { initial: Schemas["http.LANShari
   const httpReady = Boolean(sharing.httpEnabled && sharing.listening);
 
   const [mode, setMode] = useState<MCPMode>("full");
-  const [selectedOrigin, setSelectedOrigin] = useState<string>("");
-  const [selectedKeyID, setSelectedKeyID] = useState<string | null>(null);
-  const [copyingSkill, setCopyingSkill] = useState(false);
 
   const keysQuery = useQuery({
     ...adminAPIKeysSummaryQuery(),
     enabled: httpReady,
   });
+
+  const hostname = typeof window !== "undefined" ? window.location.hostname : "";
+  const effectiveOrigin = httpReady ? defaultMCPBaseURL(sharing, hostname) : "";
+  const endpointURL = effectiveOrigin ? `${effectiveOrigin}${mcpPathSuffix(mode)}` : "";
+
+  const activeRevocableAdminKeys = (keysQuery.data ?? []).filter(
+    (item) => Boolean(item.admin) && item.status === 1 && !item.readOnly && Boolean(item.key),
+  );
+  const activeKey =
+    activeRevocableAdminKeys.find((item) => item.name === "MCP") ??
+    activeRevocableAdminKeys[0];
 
   const createKey = useMutation({
     mutationFn: () =>
@@ -125,10 +122,7 @@ export function MCPGatewaySection({ initial }: { initial: Schemas["http.LANShari
           body: { name: "MCP", admin: true },
         }),
       ),
-    onSuccess: (created) => {
-      if (created.id) {
-        setSelectedKeyID(created.id);
-      }
+    onSuccess: async (created) => {
       queryClient.setQueryData<APIKey[]>(adminKeys.apiKeysSummary(), (current) => {
         const list = current ?? [];
         if (created.id && list.some((item) => item.id === created.id)) {
@@ -138,198 +132,152 @@ export function MCPGatewaySection({ initial }: { initial: Schemas["http.LANShari
       });
       void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeys() });
       void queryClient.invalidateQueries({ queryKey: adminKeys.apiKeysSummary() });
-      toast.success(copy.mcpKeyCreated);
+      const keyName = created.name || "MCP";
+      if (effectiveOrigin && created.key) {
+        try {
+          const prompt = buildSetupPrompt(copy, sharing, effectiveOrigin, mode, created.key);
+          await copyTextToClipboard(prompt);
+          toast.success(formatMessage(copy.mcpKeyCreatedAndCopied, { name: keyName }));
+        } catch {
+          toast.info(formatMessage(copy.mcpKeyCreatedClickToCopy, { name: keyName }));
+        }
+      } else {
+        toast.info(formatMessage(copy.mcpKeyCreatedClickToCopy, { name: keyName }));
+      }
     },
     onError: (err) => {
       toast.error(errorMessage(err));
     },
   });
 
-  const candidates = httpReady ? collectMCPBaseURLs(sharing) : [];
-  const hostname = typeof window !== "undefined" ? window.location.hostname : "";
-  const effectiveOrigin =
-    selectedOrigin && candidates.includes(selectedOrigin)
-      ? selectedOrigin
-      : defaultMCPBaseURL(sharing, candidates, hostname);
-  const endpointURL = effectiveOrigin ? `${effectiveOrigin}${mode === "compact" ? "/mcp/compact" : "/mcp"}` : "";
-
-  const activeAdminKeys = (keysQuery.data ?? []).filter((item) => Boolean(item.admin) && item.status === 1 && Boolean(item.key));
-
-  const autoSelectedMCPKey = activeAdminKeys.find((item) => !item.readOnly && item.name === "MCP");
-  const effectiveKey =
-    selectedKeyID === null
-      ? autoSelectedMCPKey
-      : selectedKeyID === ""
-        ? undefined
-        : activeAdminKeys.find((item) => item.id === selectedKeyID);
-  const effectiveKeyID = effectiveKey?.id ?? "";
-  const canCopyPrompt = httpReady && Boolean(effectiveOrigin) && Boolean(effectiveKey?.key);
-
-  const handleCopyPrompt = async () => {
-    if (!canCopyPrompt || !effectiveKey?.key) return;
+  const handleCopyPrompt = async (key: APIKey) => {
+    if (!effectiveOrigin || !key.key) return;
     try {
-      const prompt = buildSetupPrompt(copy, effectiveOrigin, mode, effectiveKey.key);
+      const prompt = buildSetupPrompt(copy, sharing, effectiveOrigin, mode, key.key);
       await copyTextToClipboard(prompt);
-      toast.success(copy.mcpPromptCopied);
+      toast.success(formatMessage(copy.mcpPromptCopiedWithKey, { name: key.name || key.id || "MCP" }));
     } catch (err) {
       toast.error(errorMessage(err));
     }
   };
 
-  const handleCopySkill = async () => {
-    if (copyingSkill) return;
-    setCopyingSkill(true);
-    try {
-      const resp = await queryClient.fetchQuery(adminMCPSkillQuery());
-      await copyTextToClipboard(resp.content);
-      toast.success(copy.mcpSkillCopied);
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setCopyingSkill(false);
-    }
-  };
+  if (!httpReady) {
+    return (
+      <SettingsRow
+        title={copy.mcpTitle}
+        description={copy.mcpGatewayOffNotice}
+        control={null}
+      />
+    );
+  }
 
   const modeOptions: { value: MCPMode; label: string }[] = [
     { value: "full", label: copy.mcpModeFull },
-    { value: "compact", label: copy.mcpModeCompact },
+    { value: "on-demand", label: copy.mcpModeOnDemand },
   ];
 
-  return (
-    <SettingsRow
-      title={copy.mcpTitle}
-      description={copy.mcpHint}
-      control={
-        <>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={copyingSkill}
-            onClick={() => { void handleCopySkill(); }}
-          >
-            {copy.mcpCopySkill}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            disabled={!canCopyPrompt}
-            onClick={() => { void handleCopyPrompt(); }}
-          >
-            {copy.mcpCopyPrompt}
-          </Button>
-        </>
-      }
+  const primaryControl = keysQuery.isPending ? (
+    <Skeleton className="h-8 w-36" />
+  ) : keysQuery.error ? (
+    <LoadError resource="keys" error={keysQuery.error} onRetry={() => keysQuery.refetch()} />
+  ) : activeKey ? (
+    <Button
+      type="button"
+      size="sm"
+      disabled={!effectiveOrigin}
+      onClick={() => { void handleCopyPrompt(activeKey); }}
     >
-      {!httpReady ? (
-        <p className="text-xs text-muted-foreground">{copy.mcpGatewayOffNotice}</p>
-      ) : (
-        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 pt-1">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-muted-foreground">{copy.mcpModeLabel}</span>
-            <div
-              role="radiogroup"
-              aria-label={copy.mcpModeLabel}
-              className="inline-flex items-center gap-0.5 rounded-control bg-seg-track p-0.5"
-            >
-              {modeOptions.map((option) => {
-                const active = mode === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => setMode(option.value)}
-                    className={cn(
-                      "rounded-[4px] px-3 py-1 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      active ? "bg-card font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
+      {copy.mcpCopyPrompt}
+    </Button>
+  ) : (
+    <Button
+      type="button"
+      size="sm"
+      disabled={!effectiveOrigin || createKey.isPending}
+      onClick={() => createKey.mutate()}
+    >
+      {createKey.isPending ? copy.mcpCreatingKey : copy.mcpCreateAndCopyPrompt}
+    </Button>
+  );
+
+  return (
+    <>
+      <SettingsRow
+        title={copy.mcpTitle}
+        description={copy.mcpHint}
+        control={primaryControl}
+      >
+        {!keysQuery.isPending && !keysQuery.error && (
+          activeKey ? (
+            <p className="inline-flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+              <KeyRound className="size-3.5 shrink-0" aria-hidden />
+              <span>
+                {formatMessage(copy.mcpUsingKeyPrefix, { name: activeKey.name || activeKey.id || "MCP" })}
+                <Link to="/admin/apikeys" className="underline underline-offset-2 hover:text-foreground">
+                  {copy.mcpManageAPIKeysLink}
+                </Link>
+                {copy.mcpUsingKeySuffix}
+              </span>
+            </p>
+          ) : (
+            <p className="inline-flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+              <KeyRound className="size-3.5 shrink-0" aria-hidden />
+              <span>{copy.mcpWillCreateKeyHint}</span>
+            </p>
+          )
+        )}
+        {createKey.error && <ErrorState error={createKey.error} />}
+      </SettingsRow>
+
+      <SettingsRow
+        title={copy.mcpModeLabel}
+        description={mode === "full" ? copy.mcpModeFullHint : copy.mcpModeOnDemandHint}
+        control={
+          <div
+            role="radiogroup"
+            aria-label={copy.mcpModeLabel}
+            className="inline-flex items-center gap-0.5 rounded-control bg-seg-track p-0.5"
+          >
+            {modeOptions.map((option) => {
+              const active = mode === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => setMode(option.value)}
+                  className={cn(
+                    "rounded-[4px] px-3 py-1 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    active ? "bg-card font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        }
+      >
+        {effectiveOrigin ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex max-w-full items-center gap-1 rounded-control border bg-muted/60 px-2 py-0.5 text-xs">
+              <code className="break-all font-mono text-foreground">
+                {effectiveOrigin}/mcp
+                {mode === "on-demand" && (
+                  <>
+                    <wbr />
+                    <span className="whitespace-nowrap">?tools=on-demand</span>
+                  </>
+                )}
+              </code>
+              <CopyButton value={endpointURL} label={copy.mcpEndpointLabel} className="size-6 shrink-0" />
             </div>
           </div>
-
-          <FormRow cols={2}>
-            <Field
-              label={copy.mcpAddressLabel}
-              hint={
-                endpointURL ? (
-                  <span className="inline-flex max-w-full items-center gap-1 rounded-control border bg-muted/60 px-2 py-0.5 text-xs">
-                    <code className="break-all font-mono text-foreground">{endpointURL}</code>
-                    <CopyButton value={endpointURL} label={copy.mcpEndpointLabel} className="size-6 shrink-0" />
-                  </span>
-                ) : (
-                  copy.mcpNoReachableAddress
-                )
-              }
-            >
-              {(props) => (
-                <NativeSelect
-                  {...props}
-                  aria-label={copy.mcpAddressLabel}
-                  value={effectiveOrigin}
-                  disabled={candidates.length === 0}
-                  onChange={(event) => setSelectedOrigin(event.target.value)}
-                >
-                  {candidates.length === 0 ? (
-                    <option value="">{copy.mcpNoReachableAddress}</option>
-                  ) : (
-                    candidates.map((origin) => (
-                      <option key={origin} value={origin}>
-                        {origin}
-                      </option>
-                    ))
-                  )}
-                </NativeSelect>
-              )}
-            </Field>
-
-            <Field label={copy.mcpKeyLabel} hint={copy.mcpKeyHint}>
-              {(props) =>
-                keysQuery.isPending && activeAdminKeys.length === 0 ? (
-                  <Skeleton className="h-8 w-full" />
-                ) : keysQuery.error && activeAdminKeys.length === 0 ? (
-                  <LoadError resource="keys" error={keysQuery.error} onRetry={() => keysQuery.refetch()} />
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <NativeSelect
-                      {...props}
-                      aria-label={copy.mcpKeyLabel}
-                      value={effectiveKeyID}
-                      onChange={(event) => setSelectedKeyID(event.target.value)}
-                      className="min-w-40 flex-1"
-                    >
-                      <option value="">{copy.mcpKeyPlaceholder}</option>
-                      {activeAdminKeys.map((item) => (
-                        <option key={item.id ?? item.key} value={item.id ?? ""}>
-                          {item.readOnly
-                            ? `${item.name || item.id} (${copy.mcpReadOnlyTag})`
-                            : (item.name || item.id)}
-                        </option>
-                      ))}
-                    </NativeSelect>
-                    <Button
-                      type="button"
-                      variant={effectiveKey ? "outline" : "default"}
-                      size="sm"
-                      disabled={createKey.isPending}
-                      onClick={() => createKey.mutate()}
-                    >
-                      {createKey.isPending ? copy.mcpCreatingKey : copy.mcpCreateKey}
-                    </Button>
-                  </div>
-                )
-              }
-            </Field>
-          </FormRow>
-
-          {createKey.error && <ErrorState error={createKey.error} />}
-        </div>
-      )}
-    </SettingsRow>
+        ) : (
+          <p className="text-xs text-muted-foreground">{copy.mcpNoReachableAddress}</p>
+        )}
+      </SettingsRow>
+    </>
   );
 }

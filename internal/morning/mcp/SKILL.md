@@ -16,7 +16,7 @@ Use **Streamable HTTP MCP** when your client supports MCP servers, or the **`mor
 Two stateless endpoints are served by Morning's HTTP gateway (require `Authorization: Bearer <admin-api-key>` on every `POST`; cookies and query tokens are rejected):
 
 - **Full mode (`POST <base-url>/mcp`)**: Exposes built-in Morning tools directly using underscore aliases (for example `message_search`, `doc_write`, `local_agent_list`, `pending_action_act`) plus the three meta-tools `search`, `call`, and `execute`.
-- **Compact mode (`POST <base-url>/mcp/compact`)**: Exposes only `search`, `call`, and `execute` to minimize prompt token overhead.
+- **On-Demand mode (`POST <base-url>/mcp?tools=on-demand`)**: Exposes only `search`, `call`, and `execute` to minimize prompt token overhead.
 
 Tool naming & discovery rules:
 - Built-in Morning tools accept both canonical dot names (`message.search`) and underscore aliases (`message_search`) inside `search(names=...)`, `call`, and `execute`.

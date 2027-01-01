@@ -29,6 +29,10 @@ const (
 	ModeFull Mode = "full"
 	// ModeCompact exposes only search, call, and execute for minimal context consumption.
 	ModeCompact Mode = "compact"
+	// OnDemandQueryParam is the HTTP query parameter selecting MCP tool-surface mode.
+	OnDemandQueryParam = "tools"
+	// OnDemandQueryValue selects on-demand compact mode exposing only search, call, and execute.
+	OnDemandQueryValue = "on-demand"
 )
 
 const (

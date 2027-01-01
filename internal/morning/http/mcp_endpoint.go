@@ -61,8 +61,7 @@ func (minimalMCPCatalog) NormalizeBuiltinName(name string) string        { retur
 func (minimalMCPCatalog) BuiltinAlias(string) (string, bool)             { return "", false }
 
 func (s *Service) initMCPEndpointRouter() {
-	s.engine.POST("/mcp", s.requireMCPAdminBearer, s.handleMCPFull)
-	s.engine.POST("/mcp/compact", s.requireMCPAdminBearer, s.handleMCPCompact)
+	s.engine.POST("/mcp", s.requireMCPAdminBearer, s.handleMCP)
 }
 
 func (s *Service) requireMCPAdminBearer(c *gin.Context) {
@@ -122,32 +121,24 @@ func (s *Service) requireMCPAdminBearer(c *gin.Context) {
 	c.Next()
 }
 
-func (s *Service) handleMCPFull(c *gin.Context) {
+func (s *Service) handleMCP(c *gin.Context) {
 	if s.catalog == nil {
 		basehttp.Fail(c, errors.ErrUnavailable.New("Tool catalog is unavailable"))
 		return
 	}
-	s.mcpFullOnce.Do(func() {
-		server := s.buildMCPServer(morningmcp.ModeFull)
-		s.mcpFullHandler = morningmcp.NewHTTPHandler(func(*http.Request) *sdkmcp.Server { return server })
+	s.mcpOnce.Do(func() {
+		fullServer := s.buildMCPServer(morningmcp.ModeFull)
+		compactServer := s.buildMCPServer(morningmcp.ModeCompact)
+		s.mcpHandler = morningmcp.NewHTTPHandler(func(r *http.Request) *sdkmcp.Server {
+			if r.URL.Query().Get(morningmcp.OnDemandQueryParam) == morningmcp.OnDemandQueryValue {
+				return compactServer
+			}
+			return fullServer
+		})
 	})
 	controller := http.NewResponseController(c.Writer)
 	_ = controller.SetWriteDeadline(time.Time{})
-	s.mcpFullHandler.ServeHTTP(c.Writer, c.Request)
-}
-
-func (s *Service) handleMCPCompact(c *gin.Context) {
-	if s.catalog == nil {
-		basehttp.Fail(c, errors.ErrUnavailable.New("Tool catalog is unavailable"))
-		return
-	}
-	s.mcpCompactOnce.Do(func() {
-		server := s.buildMCPServer(morningmcp.ModeCompact)
-		s.mcpCompactHandler = morningmcp.NewHTTPHandler(func(*http.Request) *sdkmcp.Server { return server })
-	})
-	controller := http.NewResponseController(c.Writer)
-	_ = controller.SetWriteDeadline(time.Time{})
-	s.mcpCompactHandler.ServeHTTP(c.Writer, c.Request)
+	s.mcpHandler.ServeHTTP(c.Writer, c.Request)
 }
 
 func (s *Service) buildMCPServer(mode morningmcp.Mode) *sdkmcp.Server {

@@ -140,7 +140,7 @@ func TestOpenAPIContract(t *testing.T) {
 	}
 	ids := map[string]bool{}
 	for _, route := range s.engine.Routes() {
-		if strings.HasPrefix(route.Path, "/docs") || strings.HasPrefix(route.Path, "/assets/") || route.Path == "/mcp" || route.Path == "/mcp/compact" {
+		if strings.HasPrefix(route.Path, "/docs") || strings.HasPrefix(route.Path, "/assets/") || route.Path == "/mcp" {
 			continue
 		}
 		segments := strings.Split(route.Path, "/")

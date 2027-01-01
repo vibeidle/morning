@@ -1,4 +1,4 @@
-// Package mcp serves Morning's stateless Streamable HTTP MCP endpoints (/mcp and /mcp/compact).
+// Package mcp serves Morning's stateless Streamable HTTP MCP endpoint (/mcp and /mcp?tools=on-demand).
 package mcp
 
 import (

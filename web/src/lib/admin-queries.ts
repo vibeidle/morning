@@ -12,7 +12,6 @@ export const adminKeys = {
   storageSettings: () => ["admin", "storage-settings"] as const,
   settings: () => ["admin", "settings"] as const,
   lanSharing: () => ["admin", "lan-sharing"] as const,
-  mcpSkill: () => ["admin", "mcp-skill"] as const,
   desktopBrowserAddress: () => ["desktop", "browser-address"] as const,
   desktopUpdateState: () => ["desktop", "update-state"] as const,
 };
@@ -38,14 +37,6 @@ export function adminLANSharingQuery(initial: Schemas["http.LANSharingResp"]) {
     queryKey: adminKeys.lanSharing(),
     queryFn: () => unwrap<Schemas["http.LANSharingResp"]>(client.GET("/api/v1/lan-sharing")),
     initialData: initial,
-  });
-}
-
-export function adminMCPSkillQuery() {
-  return queryOptions({
-    queryKey: adminKeys.mcpSkill(),
-    queryFn: () => unwrap<Schemas["http.MCPSkillResp"]>(client.GET("/api/v1/mcp/skill")),
-    staleTime: Infinity,
   });
 }
 

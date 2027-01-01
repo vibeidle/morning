@@ -221,7 +221,15 @@ func TestStreamableHTTPMCPEndToEnd(t *testing.T) {
 		t.Fatalf("install plugin failed: status=%d body=%s", installResp.StatusCode, string(installRespBytes))
 	}
 
-	for _, path := range []string{"/mcp", "/mcp/compact"} {
+	legacyCompactResp := postJSONRPCInit(t, ts.Client(), ts.URL+"/mcp/compact", func(r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+adminKey.Key)
+	})
+	legacyCompactResp.Body.Close()
+	if legacyCompactResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("POST /mcp/compact status = %d, want 404", legacyCompactResp.StatusCode)
+	}
+
+	for _, path := range []string{"/mcp", "/mcp?tools=on-demand"} {
 		for _, method := range []string{http.MethodGet, http.MethodDelete} {
 			req, err := http.NewRequestWithContext(ctx, method, ts.URL+path, nil)
 			if err != nil {
@@ -322,7 +330,7 @@ func TestStreamableHTTPMCPEndToEnd(t *testing.T) {
 		}
 	}
 
-	compactSession := connectStreamableMCP(t, ts.URL+"/mcp/compact", adminKey.Key)
+	compactSession := connectStreamableMCP(t, ts.URL+"/mcp?tools=on-demand", adminKey.Key)
 	compactTools, err := compactSession.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatalf("compact ListTools: %v", err)
@@ -337,6 +345,15 @@ func TestStreamableHTTPMCPEndToEnd(t *testing.T) {
 	slices.Sort(compactNames)
 	if !slices.Equal(compactNames, []string{"call", "execute", "search"}) {
 		t.Fatalf("compact tools/list = %v, want [call execute search]", compactNames)
+	}
+
+	fallbackSession := connectStreamableMCP(t, ts.URL+"/mcp?tools=other", adminKey.Key)
+	fallbackTools, err := fallbackSession.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("fallback ListTools: %v", err)
+	}
+	if len(fallbackTools.Tools) != len(fullTools.Tools) {
+		t.Fatalf("POST /mcp?tools=other returned %d tools, want full fallback (%d)", len(fallbackTools.Tools), len(fullTools.Tools))
 	}
 
 	pluginSearchRes, err := compactSession.CallTool(ctx, &sdkmcp.CallToolParams{

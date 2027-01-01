@@ -93,7 +93,7 @@ func TestInstructionsBudgetAndURIRoundTrip(t *testing.T) {
 	if len(Instructions) == 0 || len(Instructions) > 2000 {
 		t.Fatalf("Instructions length = %d, want 1..2000", len(Instructions))
 	}
-	for _, want := range []string{"/mcp", "/mcp/compact", "search", "call", "execute", "morning://"} {
+	for _, want := range []string{"/mcp", "/mcp?tools=on-demand", "search", "call", "execute", "morning://"} {
 		if !strings.Contains(Instructions, want) {
 			t.Fatalf("Instructions missing %q", want)
 		}
