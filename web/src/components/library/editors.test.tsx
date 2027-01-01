@@ -937,8 +937,8 @@ it("does not trigger @ mention picker inside email addresses, inline code, fence
         mutate: (editorBody: HTMLElement) => {
           const linkEl = editorBody.querySelector("a[href]")!;
           const textNode = linkEl.firstChild!;
-          textNode.textContent = "example @张";
-          return { node: textNode, offset: textNode.textContent.length };
+          textNode.textContent = "ex @张ample";
+          return { node: textNode, offset: "ex @张".length };
         },
       },
     ];

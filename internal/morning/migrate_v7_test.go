@@ -572,8 +572,8 @@ func TestUpgradeV6ToV7DualDB(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if st.Version != 7 {
-			t.Fatalf("inspected version = %d, want 7", st.Version)
+		if st.Version != schema.CurrentVersion {
+			t.Fatalf("inspected version = %d, want %d", st.Version, schema.CurrentVersion)
 		}
 		downgradeErr := schema.CheckDowngrade([]schema.State{st}, 6, "v0.0.6")
 		if !errors.Is(downgradeErr, schema.ErrDatabaseTooNew) {
@@ -603,8 +603,8 @@ func TestV6DowngradeGuardOnFreshV7SQLiteHome(t *testing.T) {
 		Name: "morning.db",
 		Path: filepath.Join(home, "db", "morning.db"),
 	})
-	if err != nil || st.Version != 7 {
-		t.Fatalf("InspectSQLite = %+v err=%v, want version 7", st, err)
+	if err != nil || st.Version != schema.CurrentVersion {
+		t.Fatalf("InspectSQLite = %+v err=%v, want version %d", st, err, schema.CurrentVersion)
 	}
 	if err := schema.CheckDowngrade([]schema.State{st}, 6, "v0.0.6"); !errors.Is(err, schema.ErrDatabaseTooNew) {
 		t.Fatalf("CheckDowngrade(v6 on v7) = %v, want schema.ErrDatabaseTooNew", err)

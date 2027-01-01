@@ -148,6 +148,12 @@ export function LibraryShell() {
   const [errorNotice, setErrorNotice] = useState<LibraryNotice>();
   const [busy, setBusy] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const pendingCancelFocus = useRef(false);
+  const [cancelFocusTick, setCancelFocusTick] = useState(0);
+  const requestCancelFocus = () => {
+    pendingCancelFocus.current = true;
+    setCancelFocusTick(count => count + 1);
+  };
   const actionReadSeq = useRef(0);
   const operationRef = useRef<PendingWrite | undefined>(undefined);
   const libraryPending = libraryWrite.blocked();
@@ -560,7 +566,7 @@ export function LibraryShell() {
       if (current.kind === "delete" && action?.subtree && problem?.subtreeReference) {
         setError("");
         setAction({ ...action, subtree: { ...action.subtree, blocker: problem.subtreeReference } });
-        requestAnimationFrame(() => cancelRef.current?.focus());
+        requestCancelFocus();
         return;
       }
       fail(problem ?? new Error(shellText("WriteFailed")));
@@ -575,11 +581,20 @@ export function LibraryShell() {
           if (attempt !== actionReadSeq.current) return;
           setAction(next);
           setError(next.subtree?.blocker ? "" : { key: next.subtree ? "SubtreeChangedWhileConfirming" : "ChangedWhileConfirming" });
-          requestAnimationFrame(() => cancelRef.current?.focus());
+          requestCancelFocus();
         }).catch(reason => { if (attempt === actionReadSeq.current) fail(reason); });
       }
     }
   });
+  useEffect(() => {
+    if (!action) {
+      pendingCancelFocus.current = false;
+      return;
+    }
+    if (!pendingCancelFocus.current || busy || write.blocked) return;
+    pendingCancelFocus.current = false;
+    cancelRef.current?.focus();
+  }, [cancelFocusTick, action, busy, write.blocked]);
 
   const sendWrite = useCallback((details: PendingWrite, build: (id: string) => () => Promise<Receipt>) => write.begin(id => {
     operationRef.current = details;

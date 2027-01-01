@@ -3,14 +3,80 @@ package mention
 import (
 	"bytes"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/parser"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 )
+
+// EscapeMarkdownURI percent-encodes spaces and disallowed URI bytes while
+// preserving RFC 3986 unreserved/reserved ASCII (including '&') and valid %XX
+// escapes, without emitting HTML entities such as &amp;.
+func EscapeMarkdownURI(raw []byte) string {
+	var out strings.Builder
+	limit := len(raw)
+	n := 0
+	copied := false
+	for i := 0; i < limit; {
+		c := raw[i]
+		if isUnescapedMarkdownURIByte(c) {
+			i++
+			continue
+		}
+		if c == '%' && i+2 < limit && util.IsHexDecimal(raw[i+1]) && util.IsHexDecimal(raw[i+2]) {
+			i += 3
+			continue
+		}
+		if c == ' ' {
+			if !copied {
+				out.Grow(limit + 16)
+				copied = true
+			}
+			out.Write(raw[n:i])
+			out.WriteString("%20")
+			i++
+			n = i
+			continue
+		}
+		r, size := utf8.DecodeRune(raw[i:])
+		if r == utf8.RuneError && size == 1 {
+			i++
+			continue
+		}
+		if !copied {
+			out.Grow(limit + 16)
+			copied = true
+		}
+		out.Write(raw[n:i])
+		out.WriteString(url.QueryEscape(string(raw[i : i+size])))
+		i += size
+		n = i
+	}
+	if !copied {
+		return string(raw)
+	}
+	if n < limit {
+		out.Write(raw[n:])
+	}
+	return out.String()
+}
+
+func isUnescapedMarkdownURIByte(c byte) bool {
+	if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+		return true
+	}
+	switch c {
+	case '!', '#', '$', '&', '\'', '(', ')', '*', '+', ',', '-', '.', '/', ':', ';', '=', '?', '@', '_', '~':
+		return true
+	default:
+		return false
+	}
+}
 
 // MarkdownHrefSpan describes the exact destination byte span and escaped target
 // of a CommonMark inline link/image or link reference definition parsed by Goldmark.
@@ -61,12 +127,47 @@ func hasWhitespaceOnlyLabel(link *ast.Link, src []byte) bool {
 		if !ok {
 			return false
 		}
-		seg := t.Segment
-		if len(bytes.Trim(src[seg.Start:seg.Stop], " \t")) > 0 {
+		if len(bytes.Trim(t.Value.Bytes(src), " \t")) > 0 {
 			return false
 		}
 	}
 	return true
+}
+
+func newCommonMarkParser(linkOverride, autoLinkOverride parser.InlineParser) parser.Parser {
+	linkParser := linkOverride
+	if linkParser == nil {
+		linkParser = parser.NewLinkParser()
+	}
+	autoLinkParser := autoLinkOverride
+	if autoLinkParser == nil {
+		autoLinkParser = parser.NewAutoLinkParser()
+	}
+	return parser.New(
+		parser.WithDefaultParsers(false),
+		parser.WithBlockParsers(
+			util.Prioritized(parser.NewSetextHeadingParser(), 100),
+			util.Prioritized(parser.NewThematicBreakParser(), 200),
+			util.Prioritized(parser.NewListParser(), 300),
+			util.Prioritized(parser.NewListItemParser(), 400),
+			util.Prioritized(parser.NewCodeBlockParser(), 500),
+			util.Prioritized(parser.NewATXHeadingParser(), 600),
+			util.Prioritized(parser.NewFencedCodeBlockParser(), 700),
+			util.Prioritized(parser.NewBlockquoteParser(), 800),
+			util.Prioritized(parser.NewHTMLBlockParser(), 900),
+			util.Prioritized(parser.NewParagraphParser(), 1000),
+		),
+		parser.WithInlineParsers(
+			util.Prioritized(parser.NewCodeSpanParser(), 100),
+			util.Prioritized(linkParser, 200),
+			util.Prioritized(autoLinkParser, 300),
+			util.Prioritized(parser.NewRawHTMLParser(), 400),
+			util.Prioritized(parser.NewEmphasisParser(), 500),
+		),
+		parser.WithParagraphTransformers(
+			util.Prioritized(parser.LinkReferenceParagraphTransformer, 100),
+		),
+	)
 }
 
 type linkParser struct {
@@ -87,7 +188,7 @@ func (p *linkParser) Parse(n ast.Node, r text.Reader, c parser.Context) ast.Node
 	if node == nil {
 		return nil
 	}
-	var dest []byte
+	var dest text.SingleLineValue
 	inline := false
 	var linkNode *ast.Link
 	switch v := node.(type) {
@@ -99,7 +200,7 @@ func (p *linkParser) Parse(n ast.Node, r text.Reader, c parser.Context) ast.Node
 		dest = v.Destination
 		inline = v.Reference == nil
 	}
-	if !inline || len(dest) == 0 {
+	if !inline || dest.IsEmpty() {
 		return node
 	}
 	_, after := r.Position()
@@ -107,14 +208,21 @@ func (p *linkParser) Parse(n ast.Node, r text.Reader, c parser.Context) ast.Node
 		return node
 	}
 	src := r.Source()
-	offset := bytes.Index(src[before.Start:after.Start], dest)
-	if offset >= 0 {
-		start := before.Start + offset
-		end := start + len(dest)
+	escapedValue := EscapeMarkdownURI([]byte(dest.Value(src)))
+	idx := dest.Index()
+	if !dest.IsOwned() && idx.Start >= before.Start && idx.Stop <= after.Start && idx.Start < idx.Stop {
+		start := idx.Start
+		end := idx.Stop
 		angle := start > before.Start && src[start-1] == '<' && end < after.Start && src[end] == '>'
-		sp := MarkdownHrefSpan{Start: start, End: end, Value: string(util.URLEscape(dest, true)), Angle: angle}
-		if linkNode != nil && len(linkNode.Title) == 0 && before.Start < len(src) && src[before.Start] == ']' && hasWhitespaceOnlyLabel(linkNode, src) {
-			if openIdx, ok := EmptyInlineLinkStart(src, before.Start); ok {
+		sp := MarkdownHrefSpan{Start: start, End: end, Value: escapedValue, Angle: angle}
+		if linkNode != nil && linkNode.Title.IsEmpty() && hasWhitespaceOnlyLabel(linkNode, src) {
+			if before.Start < len(src) && src[before.Start] == ']' {
+				if openIdx, ok := EmptyInlineLinkStart(src, before.Start); ok {
+					sp.EmptyLink = true
+					sp.EmptyLinkStart = openIdx
+					sp.EmptyLinkEnd = after.Start
+				}
+			} else if openIdx := linkNode.Pos(); openIdx >= 0 && openIdx < len(src) && src[openIdx] == '[' && isUnescapedAt(src, openIdx) {
 				sp.EmptyLink = true
 				sp.EmptyLinkStart = openIdx
 				sp.EmptyLinkEnd = after.Start
@@ -125,7 +233,7 @@ func (p *linkParser) Parse(n ast.Node, r text.Reader, c parser.Context) ast.Node
 		*p.spans = append(*p.spans, MarkdownHrefSpan{
 			Start: before.Start,
 			End:   after.Start,
-			Value: string(util.URLEscape(dest, true)),
+			Value: escapedValue,
 		})
 	}
 	return node
@@ -145,21 +253,21 @@ func (p *channelAutoLinkParser) Parse(n ast.Node, r text.Reader, c parser.Contex
 		return nil
 	}
 	auto, ok := node.(*ast.AutoLink)
-	if !ok || auto.AutoLinkType != ast.AutoLinkURL {
+	if !ok || auto.Destination.IsOwned() {
 		return node
 	}
 	_, after := r.Position()
 	if before.Start >= after.Start {
 		return node
 	}
-	rawURL := auto.URL(r.Source())
+	rawURL := auto.Destination.Bytes(r.Source())
 	if !bytes.HasPrefix(rawURL, []byte("morning://channels/")) {
 		return node
 	}
 	*p.spans = append(*p.spans, MarkdownHrefSpan{
 		Start: before.Start,
 		End:   after.Start,
-		Value: string(util.URLEscape(rawURL, true)),
+		Value: EscapeMarkdownURI(rawURL),
 		Angle: true,
 	})
 	return node
@@ -184,14 +292,8 @@ func parseMarkdownHrefs(content string, collectText bool, strict bool) ([]Markdo
 	}
 	source := []byte(content)
 	spans := []MarkdownHrefSpan{}
-	parsers := parser.DefaultInlineParsers()
-	parsers[1] = util.Prioritized(&linkParser{inner: parser.NewLinkParser(), spans: &spans, strict: strict}, 200)
-	p := parser.NewParser(
-		parser.WithBlockParsers(parser.DefaultBlockParsers()...),
-		parser.WithInlineParsers(parsers...),
-		parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
-	)
-	tree := p.Parse(text.NewReader(source))
+	p := newCommonMarkParser(&linkParser{inner: parser.NewLinkParser(), spans: &spans, strict: strict}, nil)
+	tree := p.Parse(source)
 	var textSegs []MarkdownTextSegment
 	err := ast.Walk(tree, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -199,58 +301,31 @@ func parseMarkdownHrefs(content string, collectText bool, strict bool) ([]Markdo
 		}
 		switch node := n.(type) {
 		case *ast.LinkReferenceDefinition:
-			if len(node.Destination) == 0 {
+			if node.Destination.IsEmpty() {
 				return ast.WalkSkipChildren, nil
 			}
-			start := node.Pos()
-			end := len(source)
-			if lines := node.Lines(); lines.Len() > 0 {
-				end = lines.At(lines.Len() - 1).Stop
-			}
-			colon := -1
-			for i := start; i+1 < end; i++ {
-				if source[i] == '\\' {
-					i++
-					continue
-				}
-				if source[i] == ']' && source[i+1] == ':' {
-					colon = i + 2
-					break
-				}
-			}
-			if colon < 0 {
-				if strict {
-					return ast.WalkStop, fmt.Errorf("accepted Markdown reference has no source destination")
-				}
-				return ast.WalkSkipChildren, nil
-			}
-			offset := bytes.Index(source[colon:end], node.Destination)
-			if offset < 0 {
+			idx := node.Destination.Index()
+			if node.Destination.IsOwned() || idx.Start < 0 || idx.Stop > len(source) || idx.Start >= idx.Stop {
 				if strict {
 					return ast.WalkStop, fmt.Errorf("accepted Markdown reference destination is missing")
 				}
-				spans = append(spans, MarkdownHrefSpan{
-					Start: colon,
-					End:   end,
-					Value: string(util.URLEscape(node.Destination, true)),
-				})
 				return ast.WalkSkipChildren, nil
 			}
-			start = colon + offset
-			destEnd := start + len(node.Destination)
-			angle := start > colon && source[start-1] == '<' && destEnd < len(source) && source[destEnd] == '>'
+			start := idx.Start
+			destEnd := idx.Stop
+			angle := start > 0 && source[start-1] == '<' && destEnd < len(source) && source[destEnd] == '>'
 			spans = append(spans, MarkdownHrefSpan{
 				Start: start,
 				End:   destEnd,
-				Value: string(util.URLEscape(node.Destination, true)),
+				Value: EscapeMarkdownURI([]byte(node.Destination.Value(source))),
 				Angle: angle,
 			})
 			return ast.WalkSkipChildren, nil
-		case *ast.CodeBlock, *ast.FencedCodeBlock, *ast.HTMLBlock, *ast.CodeSpan, *ast.Link, *ast.Image, *ast.AutoLink, *ast.RawHTML:
+		case *ast.CodeBlock, *ast.HTMLBlock, *ast.CodeSpan, *ast.Link, *ast.Image, *ast.AutoLink, *ast.RawHTML:
 			return ast.WalkSkipChildren, nil
 		case *ast.Text:
-			if collectText {
-				seg := node.Segment
+			if collectText && !node.Value.IsOwned() {
+				seg := node.Value.Index()
 				if seg.Start < seg.Stop {
 					textSegs = append(textSegs, MarkdownTextSegment{
 						Start:     seg.Start,
@@ -275,14 +350,8 @@ func parseChannelAutoLinks(content string) []MarkdownHrefSpan {
 	}
 	source := []byte(content)
 	spans := []MarkdownHrefSpan{}
-	parsers := parser.DefaultInlineParsers()
-	parsers[2] = util.Prioritized(&channelAutoLinkParser{inner: parser.NewAutoLinkParser(), spans: &spans}, 300)
-	p := parser.NewParser(
-		parser.WithBlockParsers(parser.DefaultBlockParsers()...),
-		parser.WithInlineParsers(parsers...),
-		parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
-	)
-	p.Parse(text.NewReader(source))
+	p := newCommonMarkParser(nil, &channelAutoLinkParser{inner: parser.NewAutoLinkParser(), spans: &spans})
+	p.Parse(source)
 	slices.SortFunc(spans, func(a, b MarkdownHrefSpan) int { return a.Start - b.Start })
 	return spans
 }

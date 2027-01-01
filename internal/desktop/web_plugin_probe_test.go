@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/protocol"
 	"github.com/rs/zerolog"
 	"github.com/spf13/viper"
 
@@ -246,7 +247,7 @@ func TestWebPluginWindowProbe(t *testing.T) {
 	controlDigest := "/" + strings.Repeat("0", 64)
 	controlPluginSuffix := "/main" + controlDigest
 	proxy := webSchemeProxy(client)
-	if err := mygo.Protocol.Handle("mygo", webScheme(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	if err := protocol.Handle("mygo", webScheme(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch {
 		case request.URL.Path == controlPage && (request.URL.RawQuery == "unfiltered" || request.URL.RawQuery == "filtered"):
 			prefix := request.URL.RawQuery

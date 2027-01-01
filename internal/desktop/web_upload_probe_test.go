@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/protocol"
 	"github.com/google/uuid"
 	"github.com/spf13/viper"
 
@@ -212,7 +213,7 @@ func TestWebUploadWindowProbe(t *testing.T) {
 	proxy := webScheme(&httputil.ReverseProxy{Transport: transport, Rewrite: func(request *httputil.ProxyRequest) {
 		request.SetURL(&url.URL{Scheme: "http", Host: "socket"})
 	}})
-	if err := mygo.Protocol.Handle("mygo", proxy); err != nil {
+	if err := protocol.Handle("mygo", proxy); err != nil {
 		t.Fatal(err)
 	}
 	eval := func(window *mygo.Window, script string) any {

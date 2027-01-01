@@ -5,7 +5,7 @@ This directory builds the embedded `morning-kit` runtime (`internal/base/pluginv
 ## Lucide Icons
 
 - **Upstream project:** Lucide (`lucide-react` / `lucide-static`)
-- **Pinned baseline:** `lucide-react@1.52.0`
+- **Pinned baseline:** `lucide-react@1.98.0`
 - **License:** ISC License (portions derived from Feather Icons, MIT License)
 - **Usage:** Compact vector SVG geometry extracted into `web/src/kit/icons/icons.ts` for `<mk-icon>`.
 - **Attribution:** Preserved in the top-level legal banner of `internal/base/pluginview/kit.js` (`/*! ... */`).
@@ -24,7 +24,7 @@ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH RE
 ## Marked
 
 - **Upstream project:** Marked (`marked`)
-- **Pinned baseline:** `marked@18.4.0`
+- **Pinned baseline:** `marked@18.4.5`
 - **License:** MIT License (with portions derived from Markdown by John Gruber, BSD-3-Clause)
 - **Usage:** Lexer-only Markdown tokenization (`Lexer.lex`) for `<mk-markdown>` in `web/src/kit/elements/mk-markdown.ts`.
 - **Attribution:** Preserved in the top-level legal banner of `internal/base/pluginview/kit.js` (`/*! ... */`).

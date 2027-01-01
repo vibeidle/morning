@@ -261,3 +261,37 @@ func TestBareMorningURIChineseQuotesAndMarkdownTrailingDotExactRef(t *testing.T)
 		}
 	})
 }
+
+func TestIdentityReferencesAmpersandContactAllSyntaxes(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := admin(t)
+		s := library.New(store, nil)
+		ch, err := store.EnsureChannel(t.Context(), "discord", "fixture-r1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := seedIdentity(t, store, ch.ID, "a&b", "A and B")
+		decoy := seedIdentity(t, store, ch.ID, "a&amp;b", "Literal Entity")
+
+		rawURI := fmt.Sprintf("morning://channels/%s/contacts/a&b", ch.ID)
+		encodedURI := fmt.Sprintf("morning://channels/%s/contacts/a%%26b", ch.ID)
+
+		save(t, s, "/amp-1.md", "<"+rawURI+">")
+		save(t, s, "/amp-2.md", "[label]("+rawURI+")")
+		save(t, s, "/amp-3.md", "[label][k]\n\n[k]: "+rawURI+"\n")
+		save(t, s, "/amp-4.md", "<"+encodedURI+">")
+
+		gotTarget, err := s.IdentityReferences(ctx, target.IdentityURI, model.Page{Limit: 10})
+		if err != nil {
+			t.Fatalf("IdentityReferences(a&b): %v", err)
+		}
+		gotDecoy, err := s.IdentityReferences(ctx, decoy.IdentityURI, model.Page{Limit: 10})
+		if err != nil {
+			t.Fatalf("IdentityReferences(a&amp;b): %v", err)
+		}
+		if len(gotTarget) != 4 || len(gotDecoy) != 0 {
+			t.Fatalf("IdentityReferences counts = (%d, %d), want (4, 0)", len(gotTarget), len(gotDecoy))
+		}
+	})
+}

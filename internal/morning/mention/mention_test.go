@@ -170,3 +170,41 @@ func TestFormatPlainText(t *testing.T) {
 		})
 	}
 }
+
+func TestParseMarkdownHrefsPreservesAmpersandInURI(t *testing.T) {
+	t.Parallel()
+	const content = "[内联](/R&D.md) [引用][k] [转义](/R&amp;D.md)\n\n[k]: /R&D.md\n"
+	spans, _, err := ParseMarkdownHrefs(content, false)
+	if err != nil {
+		t.Fatalf("ParseMarkdownHrefs() error = %v", err)
+	}
+	if len(spans) != 3 {
+		t.Fatalf("len(spans) = %d, want 3: %+v", len(spans), spans)
+	}
+	for i, sp := range spans {
+		if sp.Value != "/R&D.md" {
+			t.Errorf("spans[%d].Value = %q, want %q", i, sp.Value, "/R&D.md")
+		}
+	}
+
+	const chID = "ch_01mb8vfrgmf0g9r15yxyymeemf"
+	wantTarget := uri.FormatIdentityURI(chID, "contact", "a&b")
+	raw := "morning://channels/" + chID + "/contacts/a&b"
+	encoded := "morning://channels/" + chID + "/contacts/a%26b"
+	for _, tc := range []struct {
+		name string
+		doc  string
+	}{
+		{"autolink", "<" + raw + ">"},
+		{"inline", "[label](" + raw + ")"},
+		{"reference", "[label][k]\n\n[k]: " + raw},
+		{"percent_encoded_autolink", "<" + encoded + ">"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ExtractDocumentTargetURIs(tc.doc)
+			if !slices.Equal(got, []string{wantTarget}) {
+				t.Fatalf("ExtractDocumentTargetURIs(%q) = %v, want [%q]", tc.doc, got, wantTarget)
+			}
+		})
+	}
+}

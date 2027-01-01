@@ -10,7 +10,7 @@ case "${1:-}" in
   *) echo "Usage: bash scripts/check.sh [--static-only|--go-lint]" >&2; exit 2 ;;
 esac
 
-lint_version=2.15.0
+lint_version=2.16.0
 if [[ "$(golangci-lint version --short 2>/dev/null)" != "$lint_version" ]]; then
   echo "golangci-lint v$lint_version is required. Install golangci-lint v$lint_version (see .github/workflows/build.yml)." >&2
   exit 1

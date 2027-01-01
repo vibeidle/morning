@@ -34,4 +34,5 @@ test('collection and action order also applies to standalone Channel APIs', () =
   assert.deepEqual([...expected].reverse().sort(config.operationsSorter), expected)
   assert.equal(config.tagsSorter, undefined, 'preserve OpenAPI tag order')
   assert.equal(config.url, '/docs/openapi.json')
+  assert.equal(config.hideOpenInAiLinks, true, 'hide third-party AI links in offline docs')
 })

@@ -1212,6 +1212,7 @@ it("trims multi-page cache and resets evicted-newest cache on session switch whi
     expect((await screen.findByLabelText(chatText.locatingMessage)).textContent).toContain("deep link target");
     expect(query.getQueryData<MessagePages>(messagesKey("ch_1", "room-deep"))?.pages).toHaveLength(2);
   } finally {
+    cleanup();
     query.clear();
   }
 });

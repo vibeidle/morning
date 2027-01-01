@@ -12,7 +12,7 @@ Repository guide for contributors and coding agents working on `github.com/vibei
 - **Embedded HTTP API (`/api/v1`), CLI flags, and `internal/`**: pre-1.0 (`0.x`) and subject to iteration; regenerate OpenAPI and Web API types whenever HTTP routes or DTOs change.
 
 ## Commands & local checks
-- Required local tools: `golangci-lint 2.15.0`, `staticcheck`, `goimports`, `rg`, and Docker Compose v2.
+- Required local tools: `golangci-lint 2.16.0`, `staticcheck`, `goimports`, `rg`, and Docker Compose v2.
 - Format Go & regenerate Swagger/OpenAPI: `bash scripts/fmt.sh` (or `bash scripts/swagger-gen.sh`).
 - Regenerate Web API types: `cd web && npm run api:types`.
 - Static checks (linters, contracts, docs parity, OpenAPI/Web type checks): `bash scripts/check.sh --static-only`.

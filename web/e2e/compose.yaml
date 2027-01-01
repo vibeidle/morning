@@ -6,8 +6,8 @@ services:
   # runner owns the test stack's network namespace: Playwright and the testsource control API share 127.0.0.1;
   # reach the stack under test and fake model through host.docker.internal and published host ports.
   runner:
-    # Match @playwright/test 1.63.0 in web/package-lock.json and use the image's bundled Chromium.
-    image: mcr.microsoft.com/playwright:v1.63.0-noble
+    # Match @playwright/test 1.66.1 in web/package-lock.json and use the image's bundled Chromium.
+    image: mcr.microsoft.com/playwright:v1.66.1-noble
     # Match the host Docker architecture for cross-compiled binaries and avoid emulation when resolving the multi-architecture tag.
     platform: ${E2E_PLATFORM:?set E2E_PLATFORM}
     init: true
@@ -65,7 +65,7 @@ services:
 
   model:
     # A standard Node image runs the existing TypeScript fake model without an extra build step.
-    image: node:24-slim
+    image: node:26-slim
     platform: ${E2E_PLATFORM:?set E2E_PLATFORM}
     working_dir: /work/web/e2e
     entrypoint: ["node", "fake-model-server.ts"]

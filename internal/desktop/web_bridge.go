@@ -45,6 +45,7 @@ type WebBridge struct {
 	ready                func(context.Context)
 	downloads            chan webDownloadNotice
 	downloadsDir         func() (string, error)
+	revealItem           func(string) error
 	openLogs             func(context.Context) error
 	historyItems         [2]*mygo.MenuItem
 	localeMu             sync.Mutex
@@ -693,7 +694,11 @@ func (b *WebBridge) ShowItemInFolder(ctx context.Context, path string) error {
 	if page == nil || parsedWebOrigin(page.URL()) != webPreviewOrigin {
 		return fmt.Errorf("not a Web window")
 	}
-	downloads, err := mygo.App.Path(mygo.PathDownloads)
+	return b.showItemInFolder(path)
+}
+
+func (b *WebBridge) showItemInFolder(path string) error {
+	downloads, err := b.resolveDownloadsDir()
 	if err != nil {
 		return err
 	}
@@ -701,8 +706,11 @@ func (b *WebBridge) ShowItemInFolder(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	mygo.Shell.ShowItemInFolder(path)
-	return nil
+	reveal := b.revealItem
+	if reveal == nil {
+		reveal = mygo.Shell.RevealItem
+	}
+	return reveal(path)
 }
 
 func webDownloadPath(downloads, path string) (string, error) {

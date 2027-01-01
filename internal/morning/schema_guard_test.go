@@ -18,14 +18,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog"
 
 	"github.com/vibeidle/morning/internal/base/auth"
 	"github.com/vibeidle/morning/internal/morning/conf"
 	"github.com/vibeidle/morning/internal/morning/db"
+	"github.com/vibeidle/morning/internal/morning/lexical"
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/schema"
+	"github.com/vibeidle/morning/internal/morning/service/library"
 	"github.com/vibeidle/morning/internal/testutil/accounttest"
 	"github.com/vibeidle/morning/pkg/confm"
 	"github.com/vibeidle/morning/pkg/database"
@@ -1788,5 +1791,136 @@ func TestA17PostgresConcurrentStartupAdvisoryLock(t *testing.T) {
 	}
 	if count != 1 || ver != schema.CurrentVersion {
 		t.Fatalf("schema_meta after concurrent PG startups: count=%d version=%d, want 1 and %d", count, ver, schema.CurrentVersion)
+	}
+}
+
+func TestUpgradeV7ToV8RebuildsSearchFragmentsWithBackupAndDowngradeGuard(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test: v7 to v8 SQLite upgrade")
+	}
+	t.Parallel()
+	home := t.TempDir()
+	morningPath := filepath.Join(home, "db", "morning.db")
+	workflowPath := filepath.Join(home, "db", "workflow.db")
+	adminCtx := auth.WithPrincipal(t.Context(), &auth.Principal{Kind: auth.LocalAdmin, Subject: auth.LocalAdmin})
+
+	cfg, logs := newSchemaTestConfig(t, home)
+	app, err := New(t.Context(), *cfg, logs, auth.Verifiers{})
+	if err != nil {
+		t.Fatalf("seed New(): %v", err)
+	}
+	writeRes, err := library.New(db.New(app.database), nil).WriteFile(adminCtx, model.LibraryFileWrite{
+		RequestID:   uuid.Must(uuid.NewV7()).String(),
+		Path:        "/sample.md",
+		IfNoneMatch: "*",
+		Content:     "南京 Reviewtoken",
+	})
+	if err != nil || writeRes.Status != "committed" {
+		t.Fatalf("seed WriteFile: %+v %v", writeRes, err)
+	}
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	const oldAnalyzer = "gse-v1.3.1/s_1-2b3063ec552327520bee3c0c5819d6e131ab3db50a60b94641ec90f611c24bcd/v1"
+	v7Hash := schema.RegisteredHash(7, database.SQLite)
+	for _, dbPath := range []string{morningPath, workflowPath} {
+		conn := openRawSQLiteRW(t, dbPath)
+		if _, err := conn.ExecContext(t.Context(), `UPDATE schema_meta SET version = 7, schema_hash = ? WHERE id = 1`, v7Hash); err != nil {
+			t.Fatalf("downgrade schema_meta in %s: %v", dbPath, err)
+		}
+		if dbPath == morningPath {
+			if _, err := conn.ExecContext(t.Context(), `UPDATE search_generation SET analyzer = ? WHERE id = 1`, oldAnalyzer); err != nil {
+				t.Fatalf("seed old analyzer: %v", err)
+			}
+		}
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	querySearchState := func() (analyzer string, revision int64, fragID int64) {
+		t.Helper()
+		q := url.Values{}
+		q.Set("mode", "ro")
+		dsn, err := sqlite.FileURI(morningPath, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := sql.Open(sqlite.DriverName, dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if err := conn.QueryRowContext(t.Context(), `SELECT analyzer, revision FROM search_generation WHERE id = 1`).Scan(&analyzer, &revision); err != nil {
+			t.Fatalf("query search_generation: %v", err)
+		}
+		if err := conn.QueryRowContext(t.Context(), `SELECT id FROM search_fragments WHERE text LIKE '%Reviewtoken%' LIMIT 1`).Scan(&fragID); err != nil {
+			t.Fatalf("query search_fragments: %v", err)
+		}
+		return analyzer, revision, fragID
+	}
+
+	_, _, beforeFragID := querySearchState()
+
+	cfg1, logs1 := newSchemaTestConfig(t, home)
+	app1, err := New(t.Context(), *cfg1, logs1, auth.Verifiers{})
+	if err != nil {
+		t.Fatalf("upgrade v7->v8 New(): %v", err)
+	}
+	searchRes, err := library.New(db.New(app1.database), nil).Search(adminCtx, model.ContentSearch{Query: "Reviewtoken"})
+	if err != nil || len(searchRes.Items) != 1 {
+		t.Fatalf("search after upgrade = %+v err=%v, want 1 hit", searchRes, err)
+	}
+	if err := app1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := os.ReadDir(filepath.Join(home, "backups"))
+	if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "schema-v7-to-v8-") {
+		t.Fatalf("expected 1 schema-v7-to-v8-* backup, got entries=%v err=%v", entries, err)
+	}
+	for _, name := range []string{"morning.db", "workflow.db"} {
+		st, err := schema.InspectSQLite(t.Context(), schema.SQLiteTarget{Name: name, Path: filepath.Join(home, "db", name)})
+		if err != nil || st.Version != 8 {
+			t.Fatalf("upgraded %s state = %+v err=%v, want version 8", name, st, err)
+		}
+	}
+	gotAnalyzer, afterRev, afterFragID := querySearchState()
+	if gotAnalyzer != lexical.Version {
+		t.Fatalf("analyzer = %q, want %q", gotAnalyzer, lexical.Version)
+	}
+	if afterFragID == beforeFragID {
+		t.Fatalf("search_fragments row ID did not rebuild on analyzer bump: %d", afterFragID)
+	}
+
+	beforeMorningHash := sha256File(t, morningPath)
+	beforeWorkflowHash := sha256File(t, workflowPath)
+	_, err = schema.PrepareSQLite(t.Context(), home, []schema.SQLiteTarget{
+		{Name: "morning.db", Path: morningPath},
+		{Name: "workflow.db", Path: workflowPath},
+	}, 7, "v0.0.8", v7Hash, zerolog.Nop())
+	if !errors.Is(err, schema.ErrDatabaseTooNew) {
+		t.Fatalf("old v7 PrepareSQLite on v8 DB error = %v, want schema.ErrDatabaseTooNew", err)
+	}
+	if sha256File(t, morningPath) != beforeMorningHash || sha256File(t, workflowPath) != beforeWorkflowHash {
+		t.Fatal("refused downgrade mutated v8 database files")
+	}
+
+	cfg2, logs2 := newSchemaTestConfig(t, home)
+	app2, err := New(t.Context(), *cfg2, logs2, auth.Verifiers{})
+	if err != nil {
+		t.Fatalf("second startup New(): %v", err)
+	}
+	if err := app2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	entries2, err := os.ReadDir(filepath.Join(home, "backups"))
+	if err != nil || len(entries2) != 1 {
+		t.Fatalf("second startup created extra backup: %v err=%v", entries2, err)
+	}
+	gotAnalyzer2, afterRev2, afterFragID2 := querySearchState()
+	if gotAnalyzer2 != lexical.Version || afterRev2 != afterRev || afterFragID2 != afterFragID {
+		t.Fatalf("second startup not idempotent: analyzer=%q rev=%d->%d fragID=%d->%d", gotAnalyzer2, afterRev, afterRev2, afterFragID, afterFragID2)
 	}
 }

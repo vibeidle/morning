@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 func mustParseReleaseWorkflow(t *testing.T, raw string) releaseWorkflow {
@@ -70,7 +70,7 @@ jobs:
           ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
       - run: bash scripts/build.sh target "${{ matrix.target }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: morning-target-${{ matrix.artifact }}
           path: ${{ matrix.upload_path }}
@@ -83,12 +83,12 @@ jobs:
         with:
           ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: morning-target-darwin-arm64
           path: dist/darwin_arm64
       - run: bash scripts/build.sh package-macos
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: morning-macos-signed
           path: |
@@ -103,11 +103,11 @@ jobs:
         with:
           ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: morning-target-linux-amd64
           path: dist/linux_amd64
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: morning-target-linux-arm64
           path: dist/linux_arm64
@@ -119,11 +119,11 @@ jobs:
         with:
           ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: morning-macos-signed
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: morning-target-windows-amd64
           path: dist

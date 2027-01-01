@@ -16,9 +16,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/parser"
-	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/parser"
 
 	"github.com/vibeidle/morning/internal/base/auth"
 	base "github.com/vibeidle/morning/internal/base/model"
@@ -887,12 +886,7 @@ func findMatchingBacklinkSpan(content, targetKind, targetID string, targetRowID 
 
 func findNonCodeBacklinkSpan(content, targetKind, targetID string, targetRowID base.LibraryRowID) (int, int, bool) {
 	source := []byte(content)
-	p := parser.NewParser(
-		parser.WithBlockParsers(parser.DefaultBlockParsers()...),
-		parser.WithInlineParsers(parser.DefaultInlineParsers()...),
-		parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
-	)
-	tree := p.Parse(text.NewReader(source))
+	tree := parser.New().Parse(source)
 	foundStart, foundEnd := -1, -1
 	var textSegs []mention.MarkdownTextSegment
 	_ = ast.Walk(tree, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
@@ -903,10 +897,10 @@ func findNonCodeBacklinkSpan(content, targetKind, targetID string, targetRowID b
 			return ast.WalkStop, nil
 		}
 		switch node := n.(type) {
-		case *ast.CodeBlock, *ast.FencedCodeBlock, *ast.HTMLBlock, *ast.CodeSpan, *ast.RawHTML, *ast.Link, *ast.Image:
+		case *ast.CodeBlock, *ast.HTMLBlock, *ast.CodeSpan, *ast.RawHTML, *ast.Link, *ast.Image:
 			return ast.WalkSkipChildren, nil
 		case *ast.AutoLink:
-			raw := string(node.URL(source))
+			raw := string(node.Label.Bytes(source))
 			if hrefMatchesBacklinkTarget(raw, targetKind, targetID, targetRowID) {
 				if idx := strings.Index(content, raw); idx >= 0 {
 					foundStart, foundEnd = idx, idx+len(raw)
@@ -915,13 +909,15 @@ func findNonCodeBacklinkSpan(content, targetKind, targetID string, targetRowID b
 			}
 			return ast.WalkSkipChildren, nil
 		case *ast.Text:
-			seg := node.Segment
-			if seg.Start >= 0 && seg.Stop <= len(source) && seg.Start < seg.Stop {
-				textSegs = append(textSegs, mention.MarkdownTextSegment{
-					Start:     seg.Start,
-					Stop:      seg.Stop,
-					LineBreak: node.SoftLineBreak() || node.HardLineBreak(),
-				})
+			if !node.Value.IsOwned() {
+				seg := node.Value.Index()
+				if seg.Start >= 0 && seg.Stop <= len(source) && seg.Start < seg.Stop {
+					textSegs = append(textSegs, mention.MarkdownTextSegment{
+						Start:     seg.Start,
+						Stop:      seg.Stop,
+						LineBreak: node.SoftLineBreak() || node.HardLineBreak(),
+					})
+				}
 			}
 		}
 		return ast.WalkContinue, nil

@@ -1069,7 +1069,7 @@ func TestQuickNestedModuleAndNonASCIIPaths(t *testing.T) {
 	if err := os.CopyFS(nestedDst, os.DirFS(filepath.Join(repoRoot, "tools", "nativecheck"))); err != nil {
 		t.Fatalf("copy tools/nativecheck: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.test/fixture\n\ngo 1.27.3\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module example.test/fixture\n\ngo 1.27.5\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(repo, "web", "src"), 0o755); err != nil {

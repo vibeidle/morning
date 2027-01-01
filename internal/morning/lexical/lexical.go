@@ -21,7 +21,7 @@ import (
 )
 
 // Version changes with analyzer rules, the dependency or dictionary, invalidating persisted indexes.
-const Version = "gse-v1.3.1/s_1-2b3063ec552327520bee3c0c5819d6e131ab3db50a60b94641ec90f611c24bcd/v1"
+const Version = "gse-v1.3.4/s_1-2b3063ec552327520bee3c0c5819d6e131ab3db50a60b94641ec90f611c24bcd/v1"
 
 //go:embed data/s_1.txt.gz
 var dictionary []byte
