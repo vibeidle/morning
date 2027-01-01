@@ -1445,6 +1445,11 @@ export function AutomationForm({
   };
 
   const addOrFilterGroup = () => {
+    if (s.filterEditor.mode === "single") {
+      tagErrorsRef.current = {};
+      tagValidatorsRef.current.clear();
+      setTagErrors({});
+    }
     setFilterEditor((prev) => {
       if (prev.mode === "multi") {
         if (prev.groups.length >= 20) return prev;
@@ -1483,14 +1488,9 @@ export function AutomationForm({
     if (s.filterEditor.mode === "multi") {
       const rest = s.filterEditor.groups.filter((g) => g.uid !== uid);
       if (rest.length === 1) {
-        const only = rest[0];
-        const remap: Record<string, string | undefined> = {};
-        for (const field of ["contains", "prefixes", "ignorePrefixes"] as const) {
-          const prevErr = nextRef[`${only.uid}:${field}`];
-          if (prevErr) remap[`single:${field}`] = prevErr;
-        }
-        tagErrorsRef.current = remap;
-        setTagErrors(remap);
+        tagErrorsRef.current = {};
+        tagValidatorsRef.current.clear();
+        setTagErrors({});
       } else {
         tagErrorsRef.current = nextRef;
         setTagErrors(nextRef);

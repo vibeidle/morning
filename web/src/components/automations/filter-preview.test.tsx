@@ -470,3 +470,76 @@ it("M7 & no-false-dirty regression: displays compound mentionSelf+directOnly exp
   fireEvent.click(within(normalGroup).getByRole("radio", { name: automationsText.filterTargetAt }));
   expect(normalDirty).not.toHaveBeenCalledWith(true);
 });
+
+it("M9 regression: collapsing multi-group back to single clears remounted tagErrors while preserving multi-group error blocking and error-group deletion recovery", async () => {
+  const postSpy = mockFormAPIs();
+  const onSubmit = vi.fn(async () => undefined);
+  const existing = makeTask({
+    enabled: true,
+    messageFilters: [{ mentionSelf: true }],
+  });
+  renderWithQuery(<AutomationForm task={existing} onSubmit={onSubmit} />);
+
+  fireEvent.click(screen.getByRole("button", { name: automationsText.filterAddOrGroup }));
+  const cards = Array.from(document.querySelectorAll<HTMLElement>("[data-filter-group]"));
+  expect(cards).toHaveLength(2);
+
+  fireEvent.click(within(cards[0]).getByRole("radio", { name: automationsText.filterTargetDirect }));
+  const g1Contains = within(cards[0]).getByLabelText(automationsText.filterContainsLabel) as HTMLInputElement;
+  fireEvent.change(g1Contains, { target: { value: "报".repeat(129) } });
+  fireEvent.keyDown(g1Contains, { key: "Enter" });
+  expect(g1Contains.getAttribute("aria-invalid")).toBe("true");
+
+  fireEvent.click(within(cards[1]).getByRole("radio", { name: automationsText.filterTargetAt }));
+  fireEvent.click(screen.getByRole("button", { name: automationsText.previewHistoryBtn }));
+  expect(postSpy).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(automationsText.save) }));
+  expect(onSubmit).not.toHaveBeenCalled();
+
+  fireEvent.click(within(cards[1]).getByRole("button", { name: "删除条件组 2" }));
+  expect(document.querySelectorAll("[data-filter-group]")).toHaveLength(0);
+
+  const singleContains = screen.getByLabelText(automationsText.filterContainsLabel) as HTMLInputElement;
+  expect(singleContains.value).toBe("");
+  expect(singleContains.getAttribute("aria-invalid")).toBeNull();
+  expect(screen.queryByText("每项最多 128 个字")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: automationsText.previewHistoryBtn }));
+  await screen.findByRole("dialog", { name: automationsText.previewHistoryTitle });
+  expect(postSpy).toHaveBeenCalledTimes(1);
+  expect(postSpy.mock.calls[0]?.[1]).toMatchObject({
+    body: {
+      messageFilters: [{ directOnly: true }],
+    },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(automationsText.save) }));
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+  expect(onSubmit).toHaveBeenCalledWith({ messageFilters: [{ directOnly: true }] });
+
+  cleanup();
+  const postSpy2 = mockFormAPIs();
+  postSpy2.mockClear();
+  const onSubmit2 = vi.fn(async () => undefined);
+  renderWithQuery(<AutomationForm task={existing} onSubmit={onSubmit2} />);
+
+  fireEvent.click(screen.getByRole("button", { name: automationsText.filterAddOrGroup }));
+  fireEvent.click(screen.getByRole("button", { name: automationsText.filterAddOrGroup }));
+  const threeCards = Array.from(document.querySelectorAll<HTMLElement>("[data-filter-group]"));
+  expect(threeCards).toHaveLength(3);
+
+  fireEvent.click(within(threeCards[1]).getByRole("radio", { name: automationsText.filterTargetDirect }));
+  const g2Contains = within(threeCards[1]).getByLabelText(automationsText.filterContainsLabel) as HTMLInputElement;
+  fireEvent.change(g2Contains, { target: { value: "超".repeat(129) } });
+  fireEvent.keyDown(g2Contains, { key: "Enter" });
+  expect(g2Contains.getAttribute("aria-invalid")).toBe("true");
+
+  fireEvent.click(within(threeCards[2]).getByRole("radio", { name: automationsText.filterTargetDirect }));
+  fireEvent.click(screen.getByRole("button", { name: automationsText.previewHistoryBtn }));
+  expect(postSpy2).not.toHaveBeenCalled();
+
+  fireEvent.click(within(threeCards[1]).getByRole("button", { name: "删除条件组 2" }));
+  fireEvent.click(screen.getByRole("button", { name: automationsText.previewHistoryBtn }));
+  await screen.findByRole("dialog", { name: automationsText.previewHistoryTitle });
+  expect(postSpy2).toHaveBeenCalledTimes(1);
+});
