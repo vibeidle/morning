@@ -129,9 +129,17 @@ export function parseRouterTarget(href: string): { to: string; search?: Record<s
   }
 }
 
+function resolveOrigin(origin?: string): string {
+  if (origin !== undefined) return origin;
+  if (typeof location === "undefined") return "";
+  if (location.origin && location.origin !== "null") return location.origin;
+  if (location.protocol && location.host) return `${location.protocol}//${location.host}`;
+  return "";
+}
+
 /** isInternalDesktopOrigin detects the embedded desktop WebView origin where raw mygo:// URLs must not be shared. */
 export function isInternalDesktopOrigin(origin?: string): boolean {
-  const value = (origin ?? (typeof location !== "undefined" ? location.origin : "")).trim().toLowerCase();
+  const value = resolveOrigin(origin).trim().toLowerCase();
   return value === "mygo://localhost" || value === "http://mygo.localhost";
 }
 
@@ -140,7 +148,7 @@ export function shareableLibraryURL(
   target: { id?: string; path?: string; kind?: string; view?: string; row?: string },
   origin?: string,
 ): string {
-  const resolvedOrigin = origin ?? (typeof location !== "undefined" ? location.origin : "");
+  const resolvedOrigin = resolveOrigin(origin);
   if (isInternalDesktopOrigin(resolvedOrigin)) {
     if (target.id) {
       const encodedID = encodeURIComponent(target.id);
@@ -149,9 +157,6 @@ export function shareableLibraryURL(
       }
       if (target.view) {
         return `morning://tables/${encodedID}/views/${encodeURIComponent(target.view)}`;
-      }
-      if (target.kind === "table") {
-        return `morning://tables/${encodedID}`;
       }
       return `morning://files/${encodedID}`;
     }
@@ -170,12 +175,39 @@ export function shareableLibraryURL(
 
 /** shareableFileURL formats a Web /files/<id> URL or a canonical morning://uploads/<id> URI on desktop internal origins. */
 export function shareableFileURL(fileID: string, origin?: string): string {
-  const resolvedOrigin = origin ?? (typeof location !== "undefined" ? location.origin : "");
+  const resolvedOrigin = resolveOrigin(origin);
   const encodedID = encodeURIComponent(fileID);
   if (isInternalDesktopOrigin(resolvedOrigin)) {
     return `morning://uploads/${encodedID}`;
   }
   return `${resolvedOrigin}/files/${encodedID}`;
+}
+
+/** shareableHeadingAnchorURL formats a heading anchor link, emitting canonical morning:// URIs on desktop internal origins. */
+export function shareableHeadingAnchorURL(hash: string, currentHref?: string): string {
+  const href = currentHref ?? (typeof window !== "undefined" ? window.location.href : "http://localhost/");
+  const url = new URL(href);
+  const effectiveOrigin = url.origin && url.origin !== "null" ? url.origin : `${url.protocol}//${url.host}`;
+  const cleanHash = hash.replace(/^#/, "");
+  if (!isInternalDesktopOrigin(effectiveOrigin)) {
+    url.hash = cleanHash;
+    return url.toString();
+  }
+  const hashSuffix = cleanHash ? `#${encodeURIComponent(cleanHash)}` : "";
+  if (url.pathname === "/library") {
+    const base = shareableLibraryURL(
+      {
+        id: url.searchParams.get("nodeID") ?? undefined,
+        path: url.searchParams.get("path") ?? undefined,
+        view: url.searchParams.get("view") ?? undefined,
+        row: url.searchParams.get("row") ?? undefined,
+      },
+      effectiveOrigin,
+    );
+    return `${base}${hashSuffix}`;
+  }
+  const pathPart = url.pathname.startsWith("/") ? url.pathname : `/${url.pathname}`;
+  return `morning://app${pathPart}${url.search}${hashSuffix}`;
 }
 
 export function libraryLink(reference: string): string | undefined {
@@ -207,12 +239,12 @@ export function libraryLink(reference: string): string | undefined {
     u = new URL(reference);
     p = u.pathname.slice(1).split("/").map(decodeURIComponent);
   } catch { return undefined; }
+  const hashSuffix = u.hash && !/[\s<>"]/.test(u.hash) ? u.hash : "";
   if (
     u.hostname === "library" &&
     !u.username &&
     !u.password &&
     !u.port &&
-    !u.hash &&
     (u.pathname === "" || u.pathname === "/")
   ) {
     const allowed = new URLSearchParams();
@@ -221,9 +253,57 @@ export function libraryLink(reference: string): string | undefined {
       if (value) allowed.set(key, value);
     }
     if (allowed.has("nodeID") || allowed.has("path")) {
-      return `/library?${allowed}`;
+      return `/library?${allowed}${hashSuffix}`;
     }
     return undefined;
+  }
+  if (
+    u.hostname === "app" &&
+    !u.username &&
+    !u.password &&
+    !u.port &&
+    u.pathname.startsWith("/") &&
+    !u.pathname.startsWith("//") &&
+    u.pathname.length > 1
+  ) {
+    const rawAppPath = /^morning:\/\/app(\/[^?#]*)/i.exec(reference)?.[1];
+    if (!rawAppPath || rawAppPath.startsWith("//")) return undefined;
+    const rawSegments = rawAppPath.slice(1).split("/");
+    const safeRaw = rawSegments.every((seg) => {
+      if (!seg || seg === ".." || seg === "." || seg.includes("\\")) return false;
+      try {
+        const decoded = decodeURIComponent(seg);
+        return decoded !== ".." && decoded !== "." && !decoded.includes("\\") && !decoded.includes("/");
+      } catch {
+        return false;
+      }
+    });
+    if (!safeRaw) return undefined;
+    return `${u.pathname}${u.search}${hashSuffix}`;
+  }
+  if (
+    !u.search &&
+    !u.username &&
+    !u.password &&
+    !u.port &&
+    p[0] &&
+    (u.hostname === "files" && p.length === 1)
+  ) {
+    return `/library?${new URLSearchParams({ nodeID: p[0] })}${hashSuffix}`;
+  }
+  if (
+    !u.search &&
+    !u.username &&
+    !u.password &&
+    !u.port &&
+    p[0] &&
+    u.hostname === "tables" &&
+    (p.length === 1 || (p.length === 3 && (p[1] === "rows" || p[1] === "views") && Boolean(p[2])))
+  ) {
+    const params = new URLSearchParams({ nodeID: p[0] });
+    if (p.length === 3 && p[1] === "rows" && p[2]) params.set("row", p[2]);
+    if (p.length === 3 && p[1] === "views" && p[2]) params.set("view", p[2]);
+    return `/library?${params}${hashSuffix}`;
   }
   if (u.search || u.hash || !p[0]) return undefined;
   if (
@@ -251,19 +331,6 @@ export function libraryLink(reference: string): string | undefined {
     p[0]
   )
     return `/bots/${encodeURIComponent(p[0])}`;
-  if (
-    (u.hostname === "files" && !u.username && !u.password && !u.port && p.length === 1) ||
-    (u.hostname === "tables" &&
-      !u.username &&
-      !u.password &&
-      !u.port &&
-      (p.length === 1 || (p.length === 3 && (p[1] === "rows" || p[1] === "views") && Boolean(p[2]))))
-  ) {
-    const params = new URLSearchParams({ nodeID: p[0] });
-    if (p.length === 3 && p[1] === "rows" && p[2]) params.set("row", p[2]);
-    if (p.length === 3 && p[1] === "views" && p[2]) params.set("view", p[2]);
-    return `/library?${params}`;
-  }
   if (u.hostname === "uploads" && !u.username && !u.password && !u.port && p.length === 1 && p[0]) {
     return `/files/${encodeURIComponent(p[0])}`;
   }

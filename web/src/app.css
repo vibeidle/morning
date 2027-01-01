@@ -547,7 +547,7 @@
 .prose-document [data-mention-portal],
 .prose-morning [data-mention-portal],
 .prose-document [data-mention-kind],
-.prose-morning [data-mention-kind] { vertical-align: middle; line-height: 1; text-decoration: none; }
+.prose-morning [data-mention-kind] { vertical-align: -0.32em; line-height: 1; text-decoration: none; }
 .prose-document [data-mention-kind] a,
 .prose-morning [data-mention-kind] a { text-decoration: none; }
 .prose-document [data-mention-kind] a:hover,

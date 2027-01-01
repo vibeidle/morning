@@ -3,8 +3,10 @@ import {
   isInternalDesktopOrigin,
   libraryLink,
   shareableFileURL,
+  shareableHeadingAnchorURL,
   shareableLibraryURL,
 } from "./library";
+import { extractMorningURIs, findBareMorningURIs } from "./library-refs";
 
 describe("desktop canonical morning:// shareable links", () => {
   it("detects embedded desktop origins while keeping normal web origins unchanged", () => {
@@ -15,7 +17,7 @@ describe("desktop canonical morning:// shareable links", () => {
     expect(isInternalDesktopOrigin("http://localhost:5173")).toBe(false);
   });
 
-  it("emits canonical morning:// URIs on desktop origins and round-trips through libraryLink", () => {
+  it("emits canonical morning:// URIs on desktop origins (using morning://files for table nodes) and round-trips through libraryLink", () => {
     for (const desktopOrigin of ["mygo://localhost", "http://mygo.localhost"]) {
       const docURI = shareableLibraryURL({ id: "doc_1", kind: "document", path: "/Notes/Spec.md" }, desktopOrigin);
       expect(docURI).toBe("morning://files/doc_1");
@@ -23,7 +25,7 @@ describe("desktop canonical morning:// shareable links", () => {
       expect(libraryLink(docURI)).toBe("/library?nodeID=doc_1");
 
       const tableURI = shareableLibraryURL({ id: "tbl_1", kind: "table" }, desktopOrigin);
-      expect(tableURI).toBe("morning://tables/tbl_1");
+      expect(tableURI).toBe("morning://files/tbl_1");
       expect(libraryLink(tableURI)).toBe("/library?nodeID=tbl_1");
 
       const viewURI = shareableLibraryURL({ id: "tbl_1", kind: "table", view: "view_sales" }, desktopOrigin);
@@ -44,8 +46,59 @@ describe("desktop canonical morning:// shareable links", () => {
       expect(libraryLink(fileURI)).toBe("/files/file_abc");
     }
 
+    expect(libraryLink("morning://tables/tbl_1")).toBe("/library?nodeID=tbl_1");
     expect(libraryLink("morning://library?nodeID=tbl_1&view=v2&ignored=evil")).toBe("/library?nodeID=tbl_1&view=v2");
     expect(libraryLink("morning://library?ignored=only")).toBeUndefined();
+  });
+
+  it("formats heading anchors as morning:// URIs on desktop origins, preserves hashes, and rejects unsafe app paths", () => {
+    for (const desktopOrigin of ["mygo://localhost", "http://mygo.localhost"]) {
+      const docAnchor = shareableHeadingAnchorURL("doc-h-0", `${desktopOrigin}/library?nodeID=doc_1`);
+      expect(docAnchor).toBe("morning://files/doc_1#doc-h-0");
+      expect(docAnchor).not.toContain("mygo://");
+      expect(libraryLink(docAnchor)).toBe("/library?nodeID=doc_1#doc-h-0");
+
+      const viewAnchor = shareableHeadingAnchorURL("doc-h-2", `${desktopOrigin}/library?nodeID=tbl_1&view=v1`);
+      expect(viewAnchor).toBe("morning://tables/tbl_1/views/v1#doc-h-2");
+      expect(libraryLink(viewAnchor)).toBe("/library?nodeID=tbl_1&view=v1#doc-h-2");
+
+      const runAnchor = shareableHeadingAnchorURL("doc-h-1", `${desktopOrigin}/runs/run_123?tab=report`);
+      expect(runAnchor).toBe("morning://app/runs/run_123?tab=report#doc-h-1");
+      expect(runAnchor).not.toContain("mygo://");
+      expect(libraryLink(runAnchor)).toBe("/runs/run_123?tab=report#doc-h-1");
+    }
+
+    expect(
+      shareableHeadingAnchorURL("doc-h-1", "https://morning.example.com/runs/run_123?tab=report"),
+    ).toBe("https://morning.example.com/runs/run_123?tab=report#doc-h-1");
+
+    expect(libraryLink("morning://app/../etc/passwd")).toBeUndefined();
+    expect(libraryLink("morning://app/%2e%2e/etc/passwd")).toBeUndefined();
+    expect(libraryLink("morning://app//evil.com/path")).toBeUndefined();
+    expect(libraryLink("morning://app/")).toBeUndefined();
+  });
+
+  it("scans bare view, library, upload, and app morning:// URIs for linkification without polluting /api/v1/refs", () => {
+    const sample = [
+      "View: morning://tables/tbl_1/views/v1",
+      "Library: morning://library?path=%2FNotes%2FA.md",
+      "Node: morning://library?nodeID=doc_1#doc-h-0",
+      "Upload: morning://uploads/file_abc",
+      "App: morning://app/runs/run_1#doc-h-2",
+      "File: morning://files/doc_2",
+    ].join(" ");
+
+    const found = findBareMorningURIs(sample).map((item) => item.uri);
+    expect(found).toEqual([
+      "morning://tables/tbl_1/views/v1",
+      "morning://library?path=%2FNotes%2FA.md",
+      "morning://library?nodeID=doc_1#doc-h-0",
+      "morning://uploads/file_abc",
+      "morning://app/runs/run_1#doc-h-2",
+      "morning://files/doc_2",
+    ]);
+
+    expect(extractMorningURIs([sample])).toEqual(["morning://files/doc_2"]);
   });
 
   it("preserves full HTTP(S) shareable URLs on real Web origins", () => {

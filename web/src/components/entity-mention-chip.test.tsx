@@ -469,7 +469,7 @@ describe("EntityMentionChip", () => {
     }
   });
 
-  it("aligns all five mention chip kinds with identical h-5 align-middle leading-none box geometry", () => {
+  it("aligns all five mention chip kinds with identical h-5 align-[-0.32em] leading-none box geometry", () => {
     const refs: LibraryRefs = {
       files: {
         doc_1: { path: "/Notes/Spec.md", kind: "document" },
@@ -504,7 +504,7 @@ describe("EntityMentionChip", () => {
       expect(chip.className).toContain("inline-flex");
       expect(chip.className).toContain("h-5");
       expect(chip.className).toContain("items-center");
-      expect(chip.className).toContain("align-middle");
+      expect(chip.className).toContain("align-[-0.32em]");
       expect(chip.className).toContain("leading-none");
       expect(chip.className).not.toContain("align-baseline");
     }

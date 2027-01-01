@@ -20,6 +20,7 @@ import {
   parseIdentityReference,
   parseRouterTarget,
   libraryLink,
+  shareableHeadingAnchorURL,
   type LibraryNode,
 } from "@/lib/library";
 import {
@@ -442,6 +443,13 @@ function InternalLink({
       </a>
     );
   }
+  if (href.startsWith("/files/")) {
+    return (
+      <a href={href} target="_blank" rel="noreferrer noopener" className={className}>
+        {children}
+      </a>
+    );
+  }
   if (onNavigate) {
     const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
@@ -450,7 +458,7 @@ function InternalLink({
     };
     return <a href={href} className={className} onClick={handleClick}>{children}</a>;
   }
-  if (router && !href.startsWith("/files/")) {
+  if (router) {
     const target = parseRouterTarget(href);
     return (
       <Link to={target.to as never} search={target.search as never} hash={target.hash} className={className}>
@@ -705,9 +713,7 @@ function proseComponents({
     ({ children }: { children?: ReactNode }) => {
       const id = `doc-h-${headingCounter++}`;
       const copyAnchor = () => {
-        const url = new URL(window.location.href);
-        url.hash = id;
-        void copyTextToClipboard(url.toString())
+        void copyTextToClipboard(shareableHeadingAnchorURL(id))
           .then(() => toast.success(t("DocHeadingLinkCopied")))
           .catch(() => {});
       };
