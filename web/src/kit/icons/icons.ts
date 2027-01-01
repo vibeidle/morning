@@ -16,7 +16,7 @@ function parseMap(raw: string): Record<string, string> {
   return out;
 }
 
-/** Allowlisted Lucide v1.52.0 (ISC License) SVG icon geometries covering host plugin/header icons, Channel views, and UI primitives. */
+/** Allowlisted Lucide v1.98.0 (ISC License) SVG icon geometries covering host plugin/header icons, Channel views, and UI primitives. */
 export const KIT_ICONS: Readonly<Record<string, KitIconSpec>> = parseMap(RAW_ICONS);
 
 /** Canonical name aliases preserving compatibility with host plugin/header icon identifiers and Lucide v0/v1 names. */

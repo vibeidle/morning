@@ -25,8 +25,8 @@ const HAZARD_RE = /<script|<\/script|<\/style/i;
 const LICENSE_BANNER = [
   "/*!",
   " * morning-kit runtime — https://github.com/vibeidle/morning",
-  " * Includes icon geometry from Lucide v1.52.0 (ISC License, portions MIT Feather Icons).",
-  " * Includes Marked v18.4.0 (MIT License; portions Markdown BSD-3-Clause).",
+  " * Includes icon geometry from Lucide v1.98.0 (ISC License, portions MIT Feather Icons).",
+  " * Includes Marked v18.4.5 (MIT License; portions Markdown BSD-3-Clause).",
   " * See web/src/kit/THIRD_PARTY.md for full license text.",
   " */",
   "",
