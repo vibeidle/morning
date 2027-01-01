@@ -125,7 +125,7 @@ describe("W3 BotNewPage minimal 2-step guided flow & D-29 edit compatibility", (
     vi.restoreAllMocks();
   });
 
-  it("renders strictly 2 steps with no avatar picker/slug/model/budget fields, submits exact {name, soul}, shows only Workbench in rail, and shows real soulPath on success panel", async () => {
+  it("renders strictly 2 steps with cartoon avatar picker and no slug/model/budget fields, submits exact {avatar, name, soul}, shows only Workbench in rail, and shows real soulPath on success panel", async () => {
     const postCalls: Array<{ path: string; body?: Record<string, unknown> }> = [];
     vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
       if (path === "/api/v1/attention") return ok({ items: [], counts: { all: 0, outbox: 0, action: 0, question: 0, attention: 0 } });
@@ -157,7 +157,8 @@ describe("W3 BotNewPage minimal 2-step guided flow & D-29 edit compatibility", (
     expect(screen.queryByLabelText(/预算/)).toBeNull();
     expect(screen.queryByLabelText(/外发/)).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: /头像配色/ })).toBeNull();
-    expect(screen.getByRole("heading", { name: "名称" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "更换头像" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "名称与头像" })).toBeTruthy();
     expect(document.querySelector("[data-automation-filters]")).toBeNull();
 
     const preview = screen.getByLabelText("SOUL 预览");
@@ -181,9 +182,9 @@ describe("W3 BotNewPage minimal 2-step guided flow & D-29 edit compatibility", (
     await waitFor(() => expect(postCalls).toHaveLength(1));
     expect(postCalls[0].path).toBe("/api/v1/bots");
     const body = postCalls[0].body!;
-    expect(Object.keys(body).sort()).toEqual(["name", "soul"]);
+    expect(Object.keys(body).sort()).toEqual(["avatar", "name", "soul"]);
     expect(body.name).toBe("客户支持");
-    expect(body).not.toHaveProperty("avatar");
+    expect(String(body.avatar)).toMatch(/^preset:[a-z]+\/[a-z]+$/);
     expect(String(body.soul)).toContain("# 客户支持");
     expect(String(body.soul)).toContain("## 工作方式");
     expect(String(body.soul)).toContain("负责跟进重点客户");
