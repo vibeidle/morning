@@ -76,6 +76,7 @@ export const notificationsEnglish = {
   actionViewOutbox: "View outbox",
   actionViewWebhook: "View webhook",
   actionViewDetails: "View details",
+  actionViewAria: "{action}: \"{title}\"",
 
   // B2 Notifications page — Desktop & IM sections
   desktopSectionTitle: "Desktop app notifications",
@@ -269,6 +270,7 @@ export const notificationsChinese: typeof notificationsEnglish = {
   actionViewOutbox: "查看记录",
   actionViewWebhook: "查看 Webhook",
   actionViewDetails: "查看详情",
+  actionViewAria: "{action}「{title}」",
 
   // B2 Notifications page — Desktop & IM sections
   desktopSectionTitle: "桌面应用通知",

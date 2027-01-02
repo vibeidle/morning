@@ -97,7 +97,7 @@ export default function AdminAlertsPage() {
 
   const restoreFocusAfterLeave = (leavingKey: string, actionKind: "ack" | "clear") => {
     const idx = shownItems.findIndex((item) => item.dedupKey === leavingKey);
-    const nextItem = idx >= 0 ? shownItems[idx + 1] ?? shownItems[idx - 1] : undefined;
+    const nextItem = idx >= 0 ? shownItems[idx + 1] : undefined;
     scheduleFocusNextAlertAction(listRef.current, toolbarRef.current, nextItem?.dedupKey, actionKind);
   };
 
@@ -368,6 +368,10 @@ export default function AdminAlertsPage() {
                               <Button
                                 variant="outline"
                                 size="sm"
+                                aria-label={formatMessage(nt("actionViewAria"), {
+                                  action: actionLabelForAlert(item.kind),
+                                  title,
+                                })}
                                 onClick={() => void navigate({ href })}
                               >
                                 {actionLabelForAlert(item.kind)}

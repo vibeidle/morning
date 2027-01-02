@@ -351,3 +351,64 @@ func TestNotificationHTTPDisableIMWithInvalidOrDeletedTargets(t *testing.T) {
 		}
 	})
 }
+
+func TestNotificationHTTPDisableIMWithDuplicatePrimaryAndFallback(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		m, _ := store.EnsureMorning(ctx)
+		ch, _ := store.SaveInfo(ctx, model.Channel{ID: base.NewChannelID(), MorningID: m.ID, Name: "ops-slack", ChannelType: "slack", AccountID: "s1"})
+
+		stubCh := &stubNotifyChannels{
+			online: map[base.ChannelID]bool{ch.ID: true},
+			sessions: map[string]model.Session{
+				string(ch.ID) + ":s_ops": {ID: "s_ops", Name: "Ops"},
+			},
+		}
+		notifySvc := notify.New(store, nil, notify.Options{DisableTimers: true})
+		notifySvc.SetChannels(stubCh)
+
+		gin.SetMode(gin.TestMode)
+		router := gin.New()
+		svc := &Service{notifications: notifySvc, callTimeout: 5 * time.Second}
+		api := router.Group("/api/v1", func(c *gin.Context) {
+			c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}))
+			c.Next()
+		})
+		svc.initNotificationRouter(api)
+
+		putCfg := func(cfg NotificationConfigDTO) *httptest.ResponseRecorder {
+			body, _ := json.Marshal(cfg)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPut, "/api/v1/notifications/config", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(rec, req)
+			return rec
+		}
+
+		enabled := notificationConfigResp(model.NotificationConfigView{Config: model.DefaultNotificationConfig()}).Config
+		enabled.IM.Enabled = true
+		enabled.IM.Primary = &NotificationIMTargetDTO{ChannelID: string(ch.ID), SessionID: "s_ops"}
+		if rec := putCfg(enabled); rec.Code != http.StatusOK {
+			t.Fatalf("initial valid IM PUT = %d (%s), want 200", rec.Code, rec.Body.String())
+		}
+
+		dupDisable := enabled
+		dupDisable.IM.Enabled = false
+		dupDisable.IM.Fallback = &NotificationIMTargetDTO{ChannelID: string(ch.ID), SessionID: "s_ops"}
+		if rec := putCfg(dupDisable); rec.Code != http.StatusOK {
+			t.Fatalf("disable IM with duplicate primary/fallback PUT = %d (%s), want 200", rec.Code, rec.Body.String())
+		}
+
+		saved, err := notifySvc.Config(ctx)
+		if err != nil || saved.IM.Enabled || saved.IM.Primary == nil || saved.IM.Fallback == nil || !saved.IM.Primary.Equal(saved.IM.Fallback) {
+			t.Fatalf("saved config after disable = (%+v, %v), want im.enabled=false preserving targets", saved, err)
+		}
+
+		dupEnable := dupDisable
+		dupEnable.IM.Enabled = true
+		if rec := putCfg(dupEnable); rec.Code != http.StatusBadRequest {
+			t.Fatalf("re-enable IM with duplicate primary/fallback PUT = %d (%s), want 400", rec.Code, rec.Body.String())
+		}
+	})
+}

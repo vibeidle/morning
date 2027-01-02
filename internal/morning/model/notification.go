@@ -176,11 +176,13 @@ func (c *NotificationConfig) Validate() error {
 			return errors.ErrInvalidArgument.New("Fallback IM target requires a valid sessionID.")
 		}
 	}
-	if c.IM.Enabled && c.IM.Primary == nil {
-		return errors.ErrInvalidArgument.New("Primary IM target is required when IM alerts are enabled.")
-	}
-	if c.IM.Primary != nil && c.IM.Fallback != nil && c.IM.Primary.Equal(c.IM.Fallback) {
-		return errors.ErrInvalidArgument.New("Fallback IM target cannot be the same as the primary IM target.")
+	if c.IM.Enabled {
+		if c.IM.Primary == nil {
+			return errors.ErrInvalidArgument.New("Primary IM target is required when IM alerts are enabled.")
+		}
+		if c.IM.Fallback != nil && c.IM.Primary.Equal(c.IM.Fallback) {
+			return errors.ErrInvalidArgument.New("Fallback IM target cannot be the same as the primary IM target.")
+		}
 	}
 	return nil
 }

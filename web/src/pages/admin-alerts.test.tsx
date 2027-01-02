@@ -187,6 +187,7 @@ describe("AdminAlertsPage (B1)", () => {
     expect(within(list).getByText(/确认后仍有新增/)).toBeTruthy();
 
     const offlineRow = container.querySelector('[data-kind="channel_offline"]') as HTMLElement;
+    expect(within(offlineRow).getByRole("button", { name: "查看通道「acme_support_bot 通道持续离线」" })).toBeTruthy();
     expect(offlineRow.querySelector('[data-alert-btn="clear"]')).toBeNull();
     expect(offlineRow.querySelector("[data-no-clear]")).not.toBeNull();
 

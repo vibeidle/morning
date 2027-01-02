@@ -80,7 +80,7 @@ type attentionPendingItem struct {
 type outboxFailureBatch struct {
 	channelID   string
 	channelName string
-	outboxIDs   map[string]struct{}
+	outboxIDs   map[string]time.Time
 }
 
 // Service owns notification consumer configuration, fault-domain operational alerts,
@@ -101,22 +101,24 @@ type Service struct {
 	desktopSupported bool
 	disableTimers    bool
 
-	mu             sync.Mutex
-	started        bool
-	closed         bool
-	ctx            context.Context
-	cancel         context.CancelFunc
-	sub            *event.Subscription
-	wg             sync.WaitGroup
-	outboxTimer    *time.Timer
-	outboxBatches  map[string]*outboxFailureBatch
-	burstTimer     *time.Timer
-	alertBurstKeys []string
-	alertBurstSet  map[string]bool
-	attTimer       *time.Timer
-	attBatch       map[string]attentionPendingItem
-	customDedup    map[string]time.Time
-	customRate     map[string][]time.Time
+	mu              sync.Mutex
+	watermarkMu     sync.Mutex
+	started         bool
+	closed          bool
+	ctx             context.Context
+	cancel          context.CancelFunc
+	sub             *event.Subscription
+	wg              sync.WaitGroup
+	outboxTimer     *time.Timer
+	outboxBatches   map[string]*outboxFailureBatch
+	outboxClearedAt map[string]time.Time
+	burstTimer      *time.Timer
+	alertBurstKeys  []string
+	alertBurstSet   map[string]bool
+	attTimer        *time.Timer
+	attBatch        map[string]attentionPendingItem
+	customDedup     map[string]time.Time
+	customRate      map[string][]time.Time
 }
 
 // New constructs a notification engine without subscribing or starting background workers.
@@ -157,6 +159,7 @@ func New(store *db.Store, events Events, opts Options) *Service {
 		desktopSupported: opts.DesktopSupported,
 		disableTimers:    opts.DisableTimers,
 		outboxBatches:    map[string]*outboxFailureBatch{},
+		outboxClearedAt:  map[string]time.Time{},
 		alertBurstSet:    map[string]bool{},
 		attBatch:         map[string]attentionPendingItem{},
 		customDedup:      map[string]time.Time{},
@@ -525,7 +528,10 @@ func (s *Service) Clear(ctx context.Context, dedupKey string) (bool, error) {
 				return false, err
 			}
 		}
+	case model.NotificationKindOutboxFailed:
+		s.pruneOutboxBatchOnClear(key, now)
 	}
+	s.removeFromAlertBurst(key)
 	_, deleted, err := s.store.DeleteNotificationState(ctx, key)
 	if err != nil {
 		return false, err
@@ -534,6 +540,42 @@ func (s *Service) Clear(ctx context.Context, dedupKey string) (bool, error) {
 		s.publishHealth(ctx)
 	}
 	return deleted, nil
+}
+
+func (s *Service) pruneOutboxBatchOnClear(dedupKey string, clearedAt time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if prev, ok := s.outboxClearedAt[dedupKey]; !ok || clearedAt.After(prev) {
+		s.outboxClearedAt[dedupKey] = clearedAt
+	}
+	batch := s.outboxBatches[dedupKey]
+	if batch == nil {
+		return
+	}
+	for id, arrivedAt := range batch.outboxIDs {
+		if !arrivedAt.After(clearedAt) {
+			delete(batch.outboxIDs, id)
+		}
+	}
+	if len(batch.outboxIDs) == 0 {
+		delete(s.outboxBatches, dedupKey)
+	}
+}
+
+func (s *Service) removeFromAlertBurst(dedupKey string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.alertBurstSet[dedupKey] {
+		return
+	}
+	delete(s.alertBurstSet, dedupKey)
+	filtered := s.alertBurstKeys[:0]
+	for _, k := range s.alertBurstKeys {
+		if k != dedupKey {
+			filtered = append(filtered, k)
+		}
+	}
+	s.alertBurstKeys = filtered
 }
 
 func (s *Service) loadClearWatermarks(ctx context.Context) map[string]time.Time {
@@ -557,22 +599,9 @@ func (s *Service) loadClearWatermarks(ctx context.Context) map[string]time.Time 
 	return out
 }
 
-func (s *Service) saveClearWatermarks(ctx context.Context, marks map[string]time.Time) error {
-	if s.store == nil {
-		return nil
-	}
-	encoded := make(map[string]string, len(marks))
-	for k, v := range marks {
-		encoded[k] = v.UTC().Format(time.RFC3339Nano)
-	}
-	raw, err := json.Marshal(encoded)
-	if err != nil {
-		return err
-	}
-	return s.store.SetSetting(ctx, model.SettingNotificationsClearWatermarks, string(raw), "Cleared automation failure alert watermarks")
-}
-
 func (s *Service) automationClearWatermark(ctx context.Context, automationID string) *time.Time {
+	s.watermarkMu.Lock()
+	defer s.watermarkMu.Unlock()
 	marks := s.loadClearWatermarks(ctx)
 	if ts, ok := marks[automationID]; ok {
 		return &ts
@@ -581,24 +610,22 @@ func (s *Service) automationClearWatermark(ctx context.Context, automationID str
 }
 
 func (s *Service) setClearWatermark(ctx context.Context, automationID string, ts time.Time) error {
-	if automationID == "" {
+	if automationID == "" || s.store == nil {
 		return nil
 	}
-	marks := s.loadClearWatermarks(ctx)
-	marks[automationID] = ts.UTC()
-	return s.saveClearWatermarks(ctx, marks)
+	s.watermarkMu.Lock()
+	defer s.watermarkMu.Unlock()
+	utc := ts.UTC()
+	return s.store.UpdateNotificationClearWatermark(ctx, automationID, &utc)
 }
 
 func (s *Service) deleteClearWatermark(ctx context.Context, automationID string) {
 	if automationID == "" || s.store == nil {
 		return
 	}
-	marks := s.loadClearWatermarks(ctx)
-	if _, ok := marks[automationID]; !ok {
-		return
-	}
-	delete(marks, automationID)
-	_ = s.saveClearWatermarks(ctx, marks)
+	s.watermarkMu.Lock()
+	defer s.watermarkMu.Unlock()
+	_ = s.store.UpdateNotificationClearWatermark(ctx, automationID, nil)
 }
 
 // Deliveries returns paginated recent built-in consumer delivery receipts (newest first).

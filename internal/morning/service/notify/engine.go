@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -18,12 +19,11 @@ import (
 )
 
 const (
-	outboxGlobalDomain      = "outbox:global"
-	outboxGlobalDedupKey    = "ops:outbox_failed:global"
-	backoffFirstDelay       = 6 * time.Hour
-	backoffRepeatDelay      = 24 * time.Hour
-	consecutiveFailMin      = 3
-	maxConsecutiveFailQuery = 50
+	outboxGlobalDomain   = "outbox:global"
+	outboxGlobalDedupKey = "ops:outbox_failed:global"
+	backoffFirstDelay    = 6 * time.Hour
+	backoffRepeatDelay   = 24 * time.Hour
+	consecutiveFailMin   = 3
 )
 
 func channelOfflineKey(id string) string      { return "ops:channel_offline:" + id }
@@ -161,18 +161,8 @@ func (s *Service) handleRunFinished(ctx context.Context, ev event.Event) {
 		s.resolveOpsState(ctx, key, true)
 	case "failed":
 		watermark := s.automationClearWatermark(ctx, payload.AutomationID)
-		recent, err := s.store.RecentNonCanceledTerminalAutomationAssignments(ctx, base.TaskID(payload.AutomationID), watermark, maxConsecutiveFailQuery)
-		if err != nil || len(recent) < consecutiveFailMin {
-			return
-		}
-		consec := 0
-		for _, row := range recent {
-			if row.Status != "failed" {
-				break
-			}
-			consec++
-		}
-		if consec < consecutiveFailMin {
+		consec, err := s.store.CountConsecutiveFailedAutomationAssignments(ctx, base.TaskID(payload.AutomationID), watermark)
+		if err != nil || consec < consecutiveFailMin {
 			return
 		}
 		autoName := payload.AutomationID
@@ -197,19 +187,13 @@ func (s *Service) handleRunFinished(ctx context.Context, ev event.Event) {
 			LastOccurredAt:   now,
 			UpdatedAt:        now,
 		}
-		existing, created, err := s.store.CreateNotificationStateIfAbsent(ctx, state)
+		_, created, err := s.store.CreateNotificationStateIfAbsent(ctx, state)
 		if err != nil {
 			xlog.WithError(zerolog.Ctx(ctx).Warn().Str("automationID", payload.AutomationID), err).Msg("Failed to activate automation failure alert")
 			return
 		}
 		if !created {
-			existing.SourceName = autoName
-			existing.Title = title
-			existing.Summary = summary
-			existing.OccurrenceCount = consec
-			existing.LastOccurredAt = now
-			existing.UpdatedAt = now
-			if err := s.store.UpsertNotificationState(ctx, existing); err != nil {
+			if _, err := s.store.UpdateNotificationStateObservation(ctx, key, autoName, title, summary, consec, now, now); err != nil {
 				return
 			}
 			s.publishHealth(ctx)
@@ -288,8 +272,13 @@ func (s *Service) inspectOrdinaryFailedOutboxTargets(ctx context.Context, outbox
 
 func (s *Service) enqueueOutboxFailure(outboxID, channelID, channelName string) {
 	key := outboxFailedKey(channelID)
+	arrivedAt := s.now()
 	s.mu.Lock()
 	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	if clearedAt, ok := s.outboxClearedAt[key]; ok && !arrivedAt.After(clearedAt) {
 		s.mu.Unlock()
 		return
 	}
@@ -298,11 +287,13 @@ func (s *Service) enqueueOutboxFailure(outboxID, channelID, channelName string) 
 		batch = &outboxFailureBatch{
 			channelID:   channelID,
 			channelName: channelName,
-			outboxIDs:   map[string]struct{}{},
+			outboxIDs:   map[string]time.Time{},
 		}
 		s.outboxBatches[key] = batch
 	}
-	batch.outboxIDs[outboxID] = struct{}{}
+	if prev, ok := batch.outboxIDs[outboxID]; !ok || arrivedAt.After(prev) {
+		batch.outboxIDs[outboxID] = arrivedAt
+	}
 	if channelName != "" {
 		batch.channelName = channelName
 	}
@@ -324,6 +315,8 @@ func (s *Service) FlushOutboxWindow(ctx context.Context) {
 	}
 	batches := s.outboxBatches
 	s.outboxBatches = map[string]*outboxFailureBatch{}
+	clearedSnapshot := make(map[string]time.Time, len(s.outboxClearedAt))
+	maps.Copy(clearedSnapshot, s.outboxClearedAt)
 	s.mu.Unlock()
 
 	if len(batches) == 0 {
@@ -332,11 +325,26 @@ func (s *Service) FlushOutboxWindow(ctx context.Context) {
 
 	now := s.now()
 	for key, batch := range batches {
-		if len(batch.outboxIDs) == 0 {
+		clearedAt := clearedSnapshot[key]
+		validCount := 0
+		var minArrived, maxArrived time.Time
+		for _, ts := range batch.outboxIDs {
+			if !clearedAt.IsZero() && !ts.After(clearedAt) {
+				continue
+			}
+			validCount++
+			if minArrived.IsZero() || ts.Before(minArrived) {
+				minArrived = ts
+			}
+			if maxArrived.IsZero() || ts.After(maxArrived) {
+				maxArrived = ts
+			}
+		}
+		if validCount == 0 {
 			continue
 		}
 		if batch.channelID != "" {
-			if _, suppressed, err := s.store.IncrementNotificationStateSuppressed(ctx, channelOfflineKey(batch.channelID), len(batch.outboxIDs), now); err == nil && suppressed {
+			if _, suppressed, err := s.store.IncrementNotificationStateSuppressed(ctx, channelOfflineKey(batch.channelID), validCount, maxArrived); err == nil && suppressed {
 				s.publishHealth(ctx)
 				continue
 			}
@@ -349,61 +357,56 @@ func (s *Service) FlushOutboxWindow(ctx context.Context) {
 			link = fmt.Sprintf("/outbox?status=failed&channelID=%s", batch.channelID)
 		}
 
-		existing, err := s.store.NotificationState(ctx, key)
-		if err != nil && !errors.Is(err, errors.ErrNotFound) {
-			continue
-		}
-
-		if errors.Is(err, errors.ErrNotFound) {
-			totalCount := len(batch.outboxIDs)
-			title := formatOutboxFailedTitle(totalCount)
-			summary := fmt.Sprintf("%d recent deliveries failed", totalCount)
-			if batch.channelName != "" {
-				summary = fmt.Sprintf("%d recent deliveries to %s failed", totalCount, batch.channelName)
-			}
-			state := model.NotificationState{
-				DedupKey:         key,
-				FaultDomain:      domain,
-				Kind:             model.NotificationKindOutboxFailed,
-				SourceID:         batch.channelID,
-				SourceName:       batch.channelName,
-				Title:            model.SanitizeNotificationText(title, model.NotificationMaxTitleRunes),
-				Summary:          model.SanitizeNotificationText(summary, model.NotificationMaxSummaryRunes),
-				Link:             link,
-				OccurrenceCount:  totalCount,
-				SuppressedCount:  0,
-				FirstTriggeredAt: now,
-				LastOccurredAt:   now,
-				UpdatedAt:        now,
-			}
-			if err := s.store.UpsertNotificationState(ctx, state); err != nil {
-				continue
-			}
-			s.publishHealth(ctx)
-			s.enqueueAlertBurst(ctx, state.DedupKey)
-			continue
-		}
-
-		totalCount := existing.OccurrenceCount + len(batch.outboxIDs)
-		existing.OccurrenceCount = totalCount
+		summary := fmt.Sprintf("%d recent deliveries failed", validCount)
 		if batch.channelName != "" {
-			existing.SourceName = batch.channelName
+			summary = fmt.Sprintf("%d recent deliveries to %s failed", validCount, batch.channelName)
 		}
-		existing.Title = model.SanitizeNotificationText(formatOutboxFailedTitle(totalCount), model.NotificationMaxTitleRunes)
-		summary := fmt.Sprintf("%d recent deliveries failed", len(batch.outboxIDs))
-		if existing.SourceName != "" {
-			summary = fmt.Sprintf("%d recent deliveries to %s failed", len(batch.outboxIDs), existing.SourceName)
+		sanitizedSummary := model.SanitizeNotificationText(summary, model.NotificationMaxSummaryRunes)
+
+		initial := model.NotificationState{
+			DedupKey:         key,
+			FaultDomain:      domain,
+			Kind:             model.NotificationKindOutboxFailed,
+			SourceID:         batch.channelID,
+			SourceName:       batch.channelName,
+			Title:            model.SanitizeNotificationText(formatOutboxFailedTitle(validCount), model.NotificationMaxTitleRunes),
+			Summary:          sanitizedSummary,
+			Link:             link,
+			OccurrenceCount:  validCount,
+			SuppressedCount:  0,
+			FirstTriggeredAt: minArrived,
+			LastOccurredAt:   maxArrived,
+			UpdatedAt:        now,
 		}
-		existing.Summary = model.SanitizeNotificationText(summary, model.NotificationMaxSummaryRunes)
-		existing.LastOccurredAt = now
-		existing.UpdatedAt = now
-		shouldNotify := existing.AcknowledgedAt == nil &&
-			(existing.LastNotifiedAt == nil || now.Sub(*existing.LastNotifiedAt) >= backoffRepeatDelay)
-		if err := s.store.UpsertNotificationState(ctx, existing); err != nil {
+		_, created, err := s.store.CreateNotificationStateIfAbsent(ctx, initial)
+		if err != nil {
 			continue
 		}
+		if created {
+			s.publishHealth(ctx)
+			s.enqueueAlertBurst(ctx, initial.DedupKey)
+			continue
+		}
+
+		updated, found, err := s.store.IncrementNotificationStateOccurrence(
+			ctx,
+			key,
+			validCount,
+			batch.channelName,
+			func(total int) string {
+				return model.SanitizeNotificationText(formatOutboxFailedTitle(total), model.NotificationMaxTitleRunes)
+			},
+			sanitizedSummary,
+			maxArrived,
+			now,
+		)
+		if err != nil || !found {
+			continue
+		}
+		shouldNotify := updated.AcknowledgedAt == nil &&
+			(updated.LastNotifiedAt == nil || now.Sub(*updated.LastNotifiedAt) >= backoffRepeatDelay)
 		if shouldNotify {
-			s.emitSingleAlert(ctx, existing, model.NotificationAlertEventReminder, now)
+			s.emitSingleAlert(ctx, updated, model.NotificationAlertEventReminder, now)
 		}
 		s.publishHealth(ctx)
 	}
@@ -451,17 +454,12 @@ func (s *Service) OnWebhookDropRecorded(ctx context.Context, webhookID base.Webh
 		LastOccurredAt:   now,
 		UpdatedAt:        now,
 	}
-	existing, created, err := s.store.CreateNotificationStateIfAbsent(ctx, state)
+	_, created, err := s.store.CreateNotificationStateIfAbsent(ctx, state)
 	if err != nil {
 		return
 	}
 	if !created {
-		existing.SourceName = whName
-		existing.OccurrenceCount = droppedTotal
-		existing.Title = state.Title
-		existing.LastOccurredAt = now
-		existing.UpdatedAt = now
-		if err := s.store.UpsertNotificationState(ctx, existing); err != nil {
+		if _, err := s.store.UpdateNotificationStateObservation(ctx, state.DedupKey, whName, state.Title, state.Summary, droppedTotal, now, now); err != nil {
 			return
 		}
 		s.publishHealth(ctx)
@@ -818,12 +816,13 @@ func (s *Service) expireNotificationOutboxTask(ctx context.Context, obSvc Outbox
 }
 
 func (s *Service) resolveOpsState(ctx context.Context, dedupKey string, sendRecovery bool) {
+	s.removeFromAlertBurst(dedupKey)
 	prev, deleted, err := s.store.DeleteNotificationState(ctx, dedupKey)
 	if err != nil || !deleted {
 		return
 	}
 	s.publishHealth(ctx)
-	if !sendRecovery || prev.LastNotifiedAt == nil {
+	if !sendRecovery || (prev.LastNotifiedAt == nil && prev.SuppressedCount <= 0) {
 		return
 	}
 	summary := "Fault recovered"

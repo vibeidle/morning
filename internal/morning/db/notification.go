@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"encoding/json/v2"
 	stderrors "errors"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -99,7 +101,8 @@ func (s *Store) UpdateNotificationStateLastNotified(ctx context.Context, dedupKe
 		}).Error
 }
 
-// IncrementNotificationStateSuppressed atomically adds delta to suppressed_count on an active alert.
+// IncrementNotificationStateSuppressed atomically adds delta to suppressed_count on an active alert
+// without modifying acknowledged_at or last_notified_at.
 func (s *Store) IncrementNotificationStateSuppressed(ctx context.Context, dedupKey string, delta int, occurredAt time.Time) (model.NotificationState, bool, error) {
 	if delta <= 0 {
 		delta = 1
@@ -112,7 +115,7 @@ func (s *Store) IncrementNotificationStateSuppressed(ctx context.Context, dedupK
 			Where("dedup_key = ?", dedupKey).
 			Updates(map[string]any{
 				"suppressed_count": gorm.Expr("suppressed_count + ?", delta),
-				"last_occurred_at": ts,
+				"last_occurred_at": gorm.Expr("CASE WHEN last_occurred_at < ? THEN ? ELSE last_occurred_at END", ts, ts),
 				"updated_at":       ts,
 			})
 		if res.Error != nil {
@@ -125,6 +128,147 @@ func (s *Store) IncrementNotificationStateSuppressed(ctx context.Context, dedupK
 		return tx.Where("dedup_key = ?", dedupKey).First(&updated).Error
 	})
 	return updated, found, err
+}
+
+// IncrementNotificationStateOccurrence atomically increments occurrence_count and updates summary/title/last_occurred_at
+// on an active alert without ever overwriting acknowledged_at, first_triggered_at, or last_notified_at.
+func (s *Store) IncrementNotificationStateOccurrence(
+	ctx context.Context,
+	dedupKey string,
+	delta int,
+	sourceName string,
+	titleFn func(totalCount int) string,
+	summary string,
+	occurredAt time.Time,
+	updatedAt time.Time,
+) (model.NotificationState, bool, error) {
+	if delta <= 0 {
+		delta = 1
+	}
+	occ := sqltype.NormalizeTime(occurredAt)
+	ut := sqltype.NormalizeTime(updatedAt)
+	var updated model.NotificationState
+	var found bool
+	err := s.writeTx(ctx, func(tx *gorm.DB) error {
+		fields := map[string]any{
+			"occurrence_count": gorm.Expr("occurrence_count + ?", delta),
+			"summary":          summary,
+			"last_occurred_at": gorm.Expr("CASE WHEN last_occurred_at < ? THEN ? ELSE last_occurred_at END", occ, occ),
+			"updated_at":       ut,
+		}
+		if sourceName != "" {
+			fields["source_name"] = sourceName
+		}
+		res := tx.Model(&model.NotificationState{}).
+			Where("dedup_key = ?", dedupKey).
+			Updates(fields)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		if err := tx.Where("dedup_key = ?", dedupKey).First(&updated).Error; err != nil {
+			return err
+		}
+		if titleFn != nil {
+			newTitle := titleFn(updated.OccurrenceCount)
+			if newTitle != "" && newTitle != updated.Title {
+				if err := tx.Model(&model.NotificationState{}).
+					Where("dedup_key = ?", dedupKey).
+					Update("title", newTitle).Error; err != nil {
+					return err
+				}
+				updated.Title = newTitle
+			}
+		}
+		found = true
+		return nil
+	})
+	return updated, found, err
+}
+
+// UpdateNotificationStateObservation updates observed count, title, summary, and last_occurred_at
+// on an active alert without ever overwriting acknowledged_at, first_triggered_at, or last_notified_at.
+func (s *Store) UpdateNotificationStateObservation(
+	ctx context.Context,
+	dedupKey string,
+	sourceName string,
+	title string,
+	summary string,
+	occurrenceCount int,
+	occurredAt time.Time,
+	updatedAt time.Time,
+) (bool, error) {
+	if occurrenceCount <= 0 {
+		occurrenceCount = 1
+	}
+	occ := sqltype.NormalizeTime(occurredAt)
+	ut := sqltype.NormalizeTime(updatedAt)
+	fields := map[string]any{
+		"title":            title,
+		"summary":          summary,
+		"occurrence_count": occurrenceCount,
+		"last_occurred_at": gorm.Expr("CASE WHEN last_occurred_at < ? THEN ? ELSE last_occurred_at END", occ, occ),
+		"updated_at":       ut,
+	}
+	if sourceName != "" {
+		fields["source_name"] = sourceName
+	}
+	res := s.handle.Write().WithContext(ctx).
+		Model(&model.NotificationState{}).
+		Where("dedup_key = ?", dedupKey).
+		Updates(fields)
+	return res.RowsAffected > 0, res.Error
+}
+
+// UpdateNotificationClearWatermark atomically sets or deletes one automation's clear watermark inside
+// the notifications.clear_watermarks setting using a serialized transaction and PostgreSQL advisory lock.
+func (s *Store) UpdateNotificationClearWatermark(ctx context.Context, automationID string, clearedAt *time.Time) error {
+	if automationID == "" {
+		return nil
+	}
+	return s.writeTx(ctx, func(tx *gorm.DB) error {
+		if tx.Dialector != nil && tx.Dialector.Name() == "postgres" {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "morning:notification_clear_watermarks").Error; err != nil {
+				return err
+			}
+		}
+		var setting model.Setting
+		err := tx.First(&setting, "key = ?", model.SettingNotificationsClearWatermarks).Error
+		notFound := stderrors.Is(err, gorm.ErrRecordNotFound)
+		if err != nil && !notFound {
+			return err
+		}
+		marks := map[string]string{}
+		if !notFound && strings.TrimSpace(setting.Value) != "" {
+			_ = json.Unmarshal([]byte(setting.Value), &marks)
+		}
+		if clearedAt == nil {
+			if _, ok := marks[automationID]; !ok {
+				return nil
+			}
+			delete(marks, automationID)
+		} else {
+			marks[automationID] = clearedAt.UTC().Format(time.RFC3339Nano)
+		}
+		raw, err := json.Marshal(marks)
+		if err != nil {
+			return err
+		}
+		now := sqltype.NormalizeTime(time.Now())
+		if notFound {
+			return tx.Create(&model.Setting{
+				Key:         model.SettingNotificationsClearWatermarks,
+				Value:       string(raw),
+				Description: "Cleared automation failure alert watermarks",
+				UpdatedAt:   now,
+			}).Error
+		}
+		setting.Value = string(raw)
+		setting.UpdatedAt = now
+		return tx.Save(&setting).Error
+	})
 }
 
 // UpdateNotificationStateAck sets or clears acknowledged_at on an active operational alert.
@@ -321,15 +465,53 @@ func (s *Store) RecentNonCanceledTerminalAutomationAssignments(ctx context.Conte
 	return rows, err
 }
 
+// CountConsecutiveFailedAutomationAssignments returns the exact uncapped count of trailing failed
+// non-canceled, non-trial terminal run_assignments for automationID after the most recent non-failed
+// terminal assignment (and strictly after since when non-nil).
+func (s *Store) CountConsecutiveFailedAutomationAssignments(ctx context.Context, automationID base.TaskID, since *time.Time) (int, error) {
+	if automationID == "" {
+		return 0, nil
+	}
+	baseFilter := func() *gorm.DB {
+		q := s.handle.Read().WithContext(ctx).
+			Model(&model.RunAssignment{}).
+			Where("automation_id = ? AND run_kind <> ? AND status NOT IN ?", automationID, model.RunKindTrial, []string{"queued", "claimed", "running", "canceled"})
+		if since != nil && !since.IsZero() {
+			q = q.Where("finished_at > ?", sqltype.NormalizeTime(*since))
+		}
+		return q
+	}
+
+	var lastNonFailed []int64
+	if err := baseFilter().
+		Where("status <> ?", "failed").
+		Order("sequence DESC").
+		Limit(1).
+		Pluck("sequence", &lastNonFailed).Error; err != nil {
+		return 0, err
+	}
+
+	countQ := baseFilter().Where("status = ?", "failed")
+	if len(lastNonFailed) == 1 {
+		countQ = countQ.Where("sequence > ?", lastNonFailed[0])
+	}
+	var count int64
+	if err := countQ.Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return int(count), nil
+}
+
 // HasOrdinaryFailedOutboxTargets reports whether any failed/partial non-system:notify Outbox task
-// still has at least one ordinary failed target (non-unknown, and not failed-with-message-ids)
-// for channelID (or across all channels when channelID is empty).
+// still has at least one unresolved ordinary failed target (non-unknown, not failed-with-message-ids,
+// and not superseded by a RetryOutbox successor task) for channelID (or across all channels when empty).
 func (s *Store) HasOrdinaryFailedOutboxTargets(ctx context.Context, channelID string) (bool, error) {
 	q := s.handle.Read().WithContext(ctx).
 		Model(&model.OutboxTarget{}).
 		Joins("JOIN outbox ON outbox.id = outbox_targets.outbox_id").
 		Where("outbox.status IN ? AND outbox.author_id <> ?", []string{model.OutboxStatusFailed, model.OutboxStatusPartial}, model.NotificationOutboxAuthorID).
-		Where("outbox_targets.status IN ? AND outbox_targets.outcome_unknown = ?", []string{model.OutboxTargetStatusFailed, model.OutboxTargetStatusDeniedByPlugin}, false)
+		Where("outbox_targets.status IN ? AND outbox_targets.outcome_unknown = ?", []string{model.OutboxTargetStatusFailed, model.OutboxTargetStatusDeniedByPlugin}, false).
+		Where("(outbox_targets.status <> ? OR NOT EXISTS (SELECT 1 FROM outbox child WHERE child.retry_from_id = outbox.id))", model.OutboxTargetStatusFailed)
 	if channelID != "" {
 		q = q.Where("outbox_targets.channel_id = ?", channelID)
 	}

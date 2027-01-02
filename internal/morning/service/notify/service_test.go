@@ -1453,3 +1453,450 @@ func TestOfflineIMTargetResolvesSavedGroupName(t *testing.T) {
 		}
 	})
 }
+
+func TestOutboxRetryChainAutoResolvesAndNextIndependentFailureAlerts(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		svc := notify.New(store, ev, notify.Options{Clock: clk.Now, DisableTimers: true})
+		ch := createTestChannel(t, store, "Slack Ops", "slack")
+
+		ob1 := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s1", Status: model.OutboxTargetStatusFailed, Error: "timeout"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob1.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		svc.FlushOutboxWindow(ctx)
+		snap, _ := svc.Alerts(ctx)
+		if snap.ActiveCount != 1 {
+			t.Fatalf("initial activeCount = %d, want 1", snap.ActiveCount)
+		}
+		if _, err := svc.Ack(ctx, snap.Items[0].DedupKey, true); err != nil {
+			t.Fatalf("Ack: %v", err)
+		}
+
+		obOther := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s_other", Status: model.OutboxTargetStatusFailed, Error: "err"},
+		})
+		retried, created, err := store.RetryOutbox(ctx, ob1.ID)
+		if err != nil || !created || retried == nil {
+			t.Fatalf("RetryOutbox(ob1) = (%+v, %v, %v)", retried, created, err)
+		}
+		claimed, err := store.ClaimOutboxNext(ctx, string(ch.ID))
+		if err != nil || claimed == nil || claimed.OutboxID != retried.ID {
+			t.Fatalf("ClaimOutboxNext = (%+v, %v), want %s", claimed, err, retried.ID)
+		}
+		claimed.Status = model.OutboxTargetStatusDone
+		claimed.MessageIDs = sqltype.StringList{"m_ok"}
+		if _, err := store.FinishOutboxTarget(ctx, *claimed); err != nil {
+			t.Fatalf("FinishOutboxTarget: %v", err)
+		}
+
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep with sibling unresolved failure: %v", err)
+		}
+		if snap, _ = svc.Alerts(ctx); snap.ActiveCount != 1 {
+			t.Fatalf("sibling unresolved failure must keep alert active, got %d", snap.ActiveCount)
+		}
+
+		retriedOther, createdOther, err := store.RetryOutbox(ctx, obOther.ID)
+		if err != nil || !createdOther || retriedOther == nil {
+			t.Fatalf("RetryOutbox(obOther) = (%+v, %v, %v)", retriedOther, createdOther, err)
+		}
+		claimedOther, err := store.ClaimOutboxNext(ctx, string(ch.ID))
+		if err != nil || claimedOther == nil || claimedOther.OutboxID != retriedOther.ID {
+			t.Fatalf("ClaimOutboxNext(other) = (%+v, %v)", claimedOther, err)
+		}
+		claimedOther.Status = model.OutboxTargetStatusDone
+		claimedOther.MessageIDs = sqltype.StringList{"m_ok2"}
+		if _, err := store.FinishOutboxTarget(ctx, *claimedOther); err != nil {
+			t.Fatalf("FinishOutboxTarget(other): %v", err)
+		}
+
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep after all retries succeeded: %v", err)
+		}
+		if snap, _ = svc.Alerts(ctx); snap.ActiveCount != 0 {
+			t.Fatalf("all retried targets succeeded: activeCount = %d, want 0", snap.ActiveCount)
+		}
+
+		ev.reset()
+		clk.Advance(time.Minute)
+		obNew := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s_new", Status: model.OutboxTargetStatusFailed, Error: "rate limited"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: obNew.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		svc.FlushOutboxWindow(ctx)
+		snap, _ = svc.Alerts(ctx)
+		if snap.ActiveCount != 1 || snap.UnacknowledgedCount != 1 || snap.Items[0].OccurrenceCount != 1 {
+			t.Fatalf("new independent failure after retry resolution = %+v, want active=1 unacked=1 occ=1", snap)
+		}
+		if ev.count(event.SystemAlert) != 1 {
+			t.Fatalf("system.alert for new independent failure = %d, want 1", ev.count(event.SystemAlert))
+		}
+	})
+}
+
+func TestOutboxWindowArrivalBoundaryWithClearAndAck(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		svc := notify.New(store, ev, notify.Options{
+			Clock:         clk.Now,
+			BurstWindow:   15 * time.Second,
+			DisableTimers: true,
+		})
+		ch := createTestChannel(t, store, "Slack A", "slack")
+
+		ob1 := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s1", Status: model.OutboxTargetStatusFailed, Error: "e1"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob1.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		svc.FlushOutboxWindow(ctx)
+		svc.FlushAlertBurst(ctx)
+		ev.reset()
+
+		clk.Advance(10 * time.Second)
+		ob2 := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s2", Status: model.OutboxTargetStatusFailed, Error: "e2"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob2.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+
+		clk.Advance(time.Second)
+		key := "ops:outbox_failed:" + string(ch.ID)
+		if _, err := svc.Clear(ctx, key); err != nil {
+			t.Fatalf("Clear: %v", err)
+		}
+
+		clk.Advance(29 * time.Second)
+		svc.FlushOutboxWindow(ctx)
+		clk.Advance(15 * time.Second)
+		svc.FlushAlertBurst(ctx)
+
+		if snap, _ := svc.Alerts(ctx); snap.ActiveCount != 0 {
+			t.Fatalf("pre-clear buffered failure resurrected alert: activeCount=%d", snap.ActiveCount)
+		}
+		if ev.count(event.SystemAlert) != 0 {
+			t.Fatalf("pre-clear buffered failure emitted system.alert: %d", ev.count(event.SystemAlert))
+		}
+
+		clk.Advance(time.Second)
+		ob3 := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s3", Status: model.OutboxTargetStatusFailed, Error: "e3"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob3.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		svc.FlushOutboxWindow(ctx)
+		svc.FlushAlertBurst(ctx)
+		if snap, _ := svc.Alerts(ctx); snap.ActiveCount != 1 || ev.count(event.SystemAlert) != 1 {
+			t.Fatalf("post-clear new failure must alert: alerts=%+v events=%d", snap, ev.count(event.SystemAlert))
+		}
+
+		clk.Advance(10 * time.Second)
+		ob4 := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s4", Status: model.OutboxTargetStatusFailed, Error: "e4"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob4.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+
+		clk.Advance(time.Second)
+		acked, err := svc.Ack(ctx, key, true)
+		if err != nil || acked.AcknowledgedAt == nil {
+			t.Fatalf("Ack: (%+v, %v)", acked, err)
+		}
+
+		clk.Advance(29 * time.Second)
+		svc.FlushOutboxWindow(ctx)
+		snap, _ := svc.Alerts(ctx)
+		if snap.ActiveCount != 1 || snap.Items[0].OccurrenceCount != 2 || snap.Items[0].AcknowledgedAt == nil {
+			t.Fatalf("after pre-ack flush alerts = %+v", snap)
+		}
+		if snap.Items[0].LastOccurredAt.After(*snap.Items[0].AcknowledgedAt) {
+			t.Fatalf("pre-ack failure stamped lastOccurredAt (%v) after acknowledgedAt (%v)", snap.Items[0].LastOccurredAt, *snap.Items[0].AcknowledgedAt)
+		}
+	})
+}
+
+func TestOutboxFlushDoesNotOverwriteConcurrentAck(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 11, 0, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		svc := notify.New(store, ev, notify.Options{Clock: clk.Now, DisableTimers: true})
+		ch := createTestChannel(t, store, "Slack Race", "slack")
+
+		ob1 := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s1", Status: model.OutboxTargetStatusFailed, Error: "e1"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob1.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		svc.FlushOutboxWindow(ctx)
+		key := "ops:outbox_failed:" + string(ch.ID)
+
+		for i := range 5 {
+			if _, err := svc.Ack(ctx, key, false); err != nil {
+				t.Fatalf("reset unack %d: %v", i, err)
+			}
+			clk.Advance(5 * time.Second)
+			ob := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+				{Position: 0, ChannelID: string(ch.ID), SessionID: "s_race", Status: model.OutboxTargetStatusFailed, Error: "e"},
+			})
+			svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			var ackErr error
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				<-start
+				svc.FlushOutboxWindow(ctx)
+			}()
+			go func() {
+				defer wg.Done()
+				<-start
+				_, ackErr = svc.Ack(ctx, key, true)
+			}()
+			close(start)
+			wg.Wait()
+			if ackErr != nil {
+				t.Fatalf("concurrent Ack %d: %v", i, ackErr)
+			}
+
+			snap, err := svc.Alerts(ctx)
+			if err != nil || snap.ActiveCount != 1 || snap.UnacknowledgedCount != 0 {
+				t.Fatalf("iter %d alerts = (%+v, %v), want active=1 unacked=0", i, snap, err)
+			}
+			if snap.Items[0].OccurrenceCount != i+2 || snap.Items[0].AcknowledgedAt == nil {
+				t.Fatalf("iter %d expected occurrenceCount=%d with preserved acknowledgedAt, got %+v", i, i+2, snap.Items[0])
+			}
+		}
+	})
+}
+
+func TestConcurrentClearAutomationWatermarksPreserved(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		svc := notify.New(store, ev, notify.Options{Clock: clk.Now, DisableTimers: true})
+
+		mkAuto := func(name string) model.Automation {
+			auto := model.Automation{
+				ID:             base.NewTaskID(),
+				Name:           name,
+				Trigger:        "cron",
+				Enabled:        true,
+				Subject:        "admin",
+				Action:         mustSQLJSON(t, `{}`),
+				SessionRules:   mustSQLJSON(t, `[]`),
+				MessageFilters: mustSQLJSON(t, `[]`),
+				Events:         sqltype.StringList{},
+				CreatedAt:      clk.Now(),
+				UpdatedAt:      clk.Now(),
+			}
+			if err := store.CreateAutomation(ctx, &auto); err != nil {
+				t.Fatalf("CreateAutomation(%s): %v", name, err)
+			}
+			return auto
+		}
+
+		addFailure := func(autoID base.TaskID) {
+			clk.Advance(time.Second)
+			row, err := store.AdmitImmediate(ctx, model.RunAssignment{
+				ID:           base.NewRunID(),
+				AutomationID: autoID,
+				Lane:         string(autoID),
+				Subject:      "admin",
+				OriginKind:   model.RunOriginSchedule,
+				RunKind:      model.RunKindAutomation,
+				Config:       mustSQLJSON(t, `{}`),
+			}, nil)
+			if err != nil {
+				t.Fatalf("AdmitImmediate: %v", err)
+			}
+			if err := store.SettleAssignment(ctx, row.ID, "failed", "err", clk.Now(), "", true); err != nil {
+				t.Fatalf("SettleAssignment: %v", err)
+			}
+			svc.HandleEvent(ctx, event.Event{
+				Type: event.RunFinished,
+				Data: mustJSON(t, model.RunFinished{RunID: row.ID, AutomationID: string(autoID), Status: "failed"}),
+			})
+		}
+
+		autoA := mkAuto("Rule A")
+		autoB := mkAuto("Rule B")
+		for range 3 {
+			addFailure(autoA.ID)
+			addFailure(autoB.ID)
+		}
+		if snap, _ := svc.Alerts(ctx); snap.ActiveCount != 2 {
+			t.Fatalf("initial activeCount = %d, want 2", snap.ActiveCount)
+		}
+
+		clk.Advance(time.Second)
+		start := make(chan struct{})
+		errCh := make(chan error, 2)
+		var wg sync.WaitGroup
+		for _, id := range []base.TaskID{autoA.ID, autoB.ID} {
+			wg.Add(1)
+			go func(autoID base.TaskID) {
+				defer wg.Done()
+				<-start
+				_, err := svc.Clear(ctx, "ops:automation_failures:"+string(autoID))
+				errCh <- err
+			}(id)
+		}
+		close(start)
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			if err != nil {
+				t.Fatalf("concurrent Clear error: %v", err)
+			}
+		}
+
+		if snap, _ := svc.Alerts(ctx); snap.ActiveCount != 0 {
+			t.Fatalf("activeCount after concurrent clear = %d, want 0", snap.ActiveCount)
+		}
+
+		for i := range 2 {
+			addFailure(autoA.ID)
+			addFailure(autoB.ID)
+			if snap, _ := svc.Alerts(ctx); snap.ActiveCount != 0 {
+				t.Fatalf("after %d post-clear failures activeCount = %d, want 0", i+1, snap.ActiveCount)
+			}
+		}
+
+		addFailure(autoA.ID)
+		if snap, _ := svc.Alerts(ctx); snap.ActiveCount != 1 {
+			t.Fatalf("after 3rd post-clear failure on A activeCount = %d, want 1", snap.ActiveCount)
+		}
+		addFailure(autoB.ID)
+		if snap, _ := svc.Alerts(ctx); snap.ActiveCount != 2 {
+			t.Fatalf("after 3rd post-clear failure on B activeCount = %d, want 2", snap.ActiveCount)
+		}
+	})
+}
+
+func TestFastRecoveryInsideBurstWindowEmitsSuppressedSummary(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 13, 0, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		svc := notify.New(store, ev, notify.Options{
+			Clock:         clk.Now,
+			BurstWindow:   15 * time.Second,
+			DisableTimers: true,
+		})
+		ch := createTestChannel(t, store, "fast-blip-bot", "telegram")
+
+		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(ch.ID)})
+		clk.Advance(time.Second)
+		ob := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s1", Status: model.OutboxTargetStatusFailed, Error: "offline"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+
+		snap, _ := svc.Alerts(ctx)
+		if snap.ActiveCount != 1 || snap.Items[0].SuppressedCount != 1 {
+			t.Fatalf("expected suppressedCount=1 before recovery, got %+v", snap)
+		}
+
+		clk.Advance(3 * time.Second)
+		svc.HandleEvent(ctx, event.Event{
+			Type:      event.ChannelStatus,
+			ChannelID: string(ch.ID),
+			Data:      mustJSON(t, map[string]any{"online": true}),
+		})
+
+		clk.Advance(12 * time.Second)
+		svc.FlushAlertBurst(ctx)
+
+		alertEvs := ev.ofType(event.SystemAlert)
+		if len(alertEvs) != 1 {
+			t.Fatalf("system.alert count = %d, want 1 recovery event", len(alertEvs))
+		}
+		var payload model.NotificationEventPayload
+		if err := json.Unmarshal(alertEvs[0].Data, &payload); err != nil {
+			t.Fatalf("unmarshal payload: %v", err)
+		}
+		if !payload.Recovery || payload.SuppressedCount != 1 || payload.Link != "/outbox?status=failed&channelID="+string(ch.ID) {
+			t.Fatalf("unexpected fast-recovery payload: %+v", payload)
+		}
+	})
+}
+
+func TestAutomationConsecutiveFailuresUncappedAboveFifty(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 14, 0, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		svc := notify.New(store, ev, notify.Options{Clock: clk.Now, DisableTimers: true})
+
+		auto := model.Automation{
+			ID:             base.NewTaskID(),
+			Name:           "High Frequency Rule",
+			Trigger:        "cron",
+			Enabled:        true,
+			Subject:        "admin",
+			Action:         mustSQLJSON(t, `{}`),
+			SessionRules:   mustSQLJSON(t, `[]`),
+			MessageFilters: mustSQLJSON(t, `[]`),
+			Events:         sqltype.StringList{},
+			CreatedAt:      clk.Now(),
+			UpdatedAt:      clk.Now(),
+		}
+		if err := store.CreateAutomation(ctx, &auto); err != nil {
+			t.Fatalf("CreateAutomation: %v", err)
+		}
+
+		addRun := func(status string) {
+			clk.Advance(time.Second)
+			row, err := store.AdmitImmediate(ctx, model.RunAssignment{
+				ID:           base.NewRunID(),
+				AutomationID: auto.ID,
+				Lane:         string(auto.ID),
+				Subject:      "admin",
+				OriginKind:   model.RunOriginSchedule,
+				RunKind:      model.RunKindAutomation,
+				Config:       mustSQLJSON(t, `{}`),
+			}, nil)
+			if err != nil {
+				t.Fatalf("AdmitImmediate: %v", err)
+			}
+			if err := store.SettleAssignment(ctx, row.ID, status, "err", clk.Now(), "", true); err != nil {
+				t.Fatalf("SettleAssignment: %v", err)
+			}
+			svc.HandleEvent(ctx, event.Event{
+				Type: event.RunFinished,
+				Data: mustJSON(t, model.RunFinished{RunID: row.ID, AutomationID: string(auto.ID), Status: status}),
+			})
+		}
+
+		for range 3 {
+			addRun("failed")
+		}
+		key := "ops:automation_failures:" + string(auto.ID)
+		if _, err := svc.Ack(ctx, key, true); err != nil {
+			t.Fatalf("Ack: %v", err)
+		}
+
+		for range 48 {
+			addRun("failed")
+		}
+		snap, _ := svc.Alerts(ctx)
+		if snap.ActiveCount != 1 || snap.Items[0].OccurrenceCount != 51 || snap.Items[0].AcknowledgedAt == nil {
+			t.Fatalf("after 51 failures alerts = %+v, want occurrenceCount=51 and acknowledgedAt preserved", snap)
+		}
+
+		addRun("succeeded")
+		if snap, _ = svc.Alerts(ctx); snap.ActiveCount != 0 {
+			t.Fatalf("after succeeded activeCount = %d, want 0", snap.ActiveCount)
+		}
+	})
+}
