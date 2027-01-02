@@ -11090,7 +11090,6 @@ export interface components {
             scanLimit?: number;
             senders?: components["schemas"]["http.AutomationSenders"];
             sessionRules: components["schemas"]["http.SessionRule"][];
-            /** @enum {string} */
             trigger: "message";
         };
         "http.PreviewAutomationHistoryResp": {
@@ -11101,9 +11100,7 @@ export interface components {
             directUnresolvedCount: number;
             evaluatedAsEnabled: boolean;
             hasContentFilters: boolean;
-            /** Format: date-time */
             newestTime?: string;
-            /** Format: date-time */
             oldestTime?: string;
             samples: components["schemas"]["http.PreviewAutomationHistorySamplesResp"];
             scannedCount: number;
@@ -11123,7 +11120,6 @@ export interface components {
             sequence: number;
             sessionID: string;
             sessionName: string;
-            /** Format: date-time */
             time: string;
         };
         "http.PreviewAutomationHistorySamplesResp": {
@@ -13543,11 +13539,7 @@ export interface components {
             message?: string;
         };
         "http.SuccessResp-http_PreviewAutomationHistoryResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
+            /** @description Code is "ok" on success. */
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.PreviewAutomationHistoryResp"];
