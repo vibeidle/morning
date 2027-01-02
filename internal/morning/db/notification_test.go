@@ -58,15 +58,15 @@ func TestNotificationStateCRUD(t *testing.T) {
 		}
 
 		ackAt := t0.Add(time.Minute)
-		acked, err := store.UpdateNotificationStateAck(ctx, st.DedupKey, &ackAt, ackAt)
-		if err != nil || acked.AcknowledgedAt == nil || !acked.AcknowledgedAt.Equal(ackAt) {
-			t.Fatalf("ack = (%+v, %v), want acknowledged_at=%v", acked, err, ackAt)
+		acked, modified, err := store.UpdateNotificationStateAck(ctx, st.DedupKey, &ackAt, ackAt, nil)
+		if err != nil || !modified || acked.AcknowledgedAt == nil || !acked.AcknowledgedAt.Equal(ackAt) {
+			t.Fatalf("ack = (%+v, %v, %v), want modified=true acknowledged_at=%v", acked, modified, err, ackAt)
 		}
-		unacked, err := store.UpdateNotificationStateAck(ctx, st.DedupKey, nil, t0.Add(2*time.Minute))
-		if err != nil || unacked.AcknowledgedAt != nil {
-			t.Fatalf("unack = (%+v, %v), want nil acknowledged_at", unacked, err)
+		unacked, modified, err := store.UpdateNotificationStateAck(ctx, st.DedupKey, nil, t0.Add(2*time.Minute), nil)
+		if err != nil || !modified || unacked.AcknowledgedAt != nil {
+			t.Fatalf("unack = (%+v, %v, %v), want modified=true nil acknowledged_at", unacked, modified, err)
 		}
-		if _, err := store.UpdateNotificationStateAck(ctx, "ops:missing", nil, t0); !errors.Is(err, errors.ErrNotFound) {
+		if _, _, err := store.UpdateNotificationStateAck(ctx, "ops:missing", nil, t0, nil); !errors.Is(err, errors.ErrNotFound) {
 			t.Fatalf("ack missing err = %v, want ErrNotFound", err)
 		}
 
@@ -472,6 +472,74 @@ func TestNotificationDeliveriesConcurrentPruneBounds(t *testing.T) {
 		}
 		if !slices.Equal(gotIDs, wantIDs) {
 			t.Fatalf("retained IDs mismatch: got len=%d first=%s last=%s, want first=%s last=%s", len(gotIDs), gotIDs[0], gotIDs[len(gotIDs)-1], wantIDs[0], wantIDs[len(wantIDs)-1])
+		}
+	})
+}
+
+func TestUpdateNotificationStateAckVersionAndDisabledKindGuards(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		t3 := time.Date(2027, 1, 2, 0, 0, 3, 0, time.UTC)
+		t5 := time.Date(2027, 1, 2, 0, 0, 5, 0, time.UTC)
+		ackAt := time.Date(2027, 1, 2, 0, 0, 6, 0, time.UTC)
+
+		autoKey := "ops:automation_failures:tsk_guard"
+		if _, _, err := store.CreateNotificationStateIfAbsent(ctx, model.NotificationState{
+			DedupKey:         autoKey,
+			FaultDomain:      "automation:tsk_guard",
+			Kind:             model.NotificationKindAutomationFailures,
+			SourceID:         "tsk_guard",
+			SourceName:       "Guard Rule",
+			Title:            "Guard Rule failed 4 times in a row",
+			OccurrenceCount:  4,
+			FirstTriggeredAt: t3,
+			LastOccurredAt:   t5,
+			UpdatedAt:        t5,
+		}); err != nil {
+			t.Fatalf("create auto state: %v", err)
+		}
+
+		gotStale, modStale, err := store.UpdateNotificationStateAck(ctx, autoKey, &ackAt, ackAt, &t3)
+		if err != nil || modStale || gotStale.AcknowledgedAt != nil {
+			t.Fatalf("stale seenOccurredAt must not ack: (%+v, mod=%v, err=%v)", gotStale, modStale, err)
+		}
+
+		gotDisabled, modDisabled, err := store.UpdateNotificationStateAck(ctx, autoKey, &ackAt, ackAt, &t5, model.NotificationKindAutomationFailures)
+		if err != nil || modDisabled || gotDisabled.AcknowledgedAt != nil {
+			t.Fatalf("disabled kind must not ack: (%+v, mod=%v, err=%v)", gotDisabled, modDisabled, err)
+		}
+
+		gotMatch, modMatch, err := store.UpdateNotificationStateAck(ctx, autoKey, &ackAt, ackAt, &t5)
+		if err != nil || !modMatch || gotMatch.AcknowledgedAt == nil || !gotMatch.AcknowledgedAt.Equal(ackAt) {
+			t.Fatalf("matching seenOccurredAt must ack: (%+v, mod=%v, err=%v)", gotMatch, modMatch, err)
+		}
+
+		offKey := "ops:channel_offline:ch_guard"
+		if _, _, err := store.CreateNotificationStateIfAbsent(ctx, model.NotificationState{
+			DedupKey:         offKey,
+			FaultDomain:      "channel:ch_guard",
+			Kind:             model.NotificationKindChannelOffline,
+			SourceID:         "ch_guard",
+			SourceName:       "Bot Guard",
+			Title:            "Bot Guard is offline",
+			OccurrenceCount:  1,
+			SuppressedCount:  2,
+			FirstTriggeredAt: t3,
+			LastOccurredAt:   t5,
+			UpdatedAt:        t5,
+		}); err != nil {
+			t.Fatalf("create offline state: %v", err)
+		}
+
+		gotOffDisabled, modOffDisabled, err := store.UpdateNotificationStateAck(ctx, offKey, &ackAt, ackAt, &t3, model.NotificationKindChannelOffline)
+		if err != nil || modOffDisabled || gotOffDisabled.AcknowledgedAt != nil {
+			t.Fatalf("disabled channel_offline must not ack: (%+v, mod=%v, err=%v)", gotOffDisabled, modOffDisabled, err)
+		}
+
+		gotOff, modOff, err := store.UpdateNotificationStateAck(ctx, offKey, &ackAt, ackAt, &t3)
+		if err != nil || !modOff || gotOff.AcknowledgedAt == nil {
+			t.Fatalf("channel_offline with older seenOccurredAt must still ack when enabled: (%+v, mod=%v, err=%v)", gotOff, modOff, err)
 		}
 	})
 }

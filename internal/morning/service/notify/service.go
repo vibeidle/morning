@@ -548,22 +548,33 @@ func (s *Service) Alerts(ctx context.Context) (model.NotificationAlertsSnapshot,
 }
 
 // Ack sets or clears acknowledged_at on an active operational alert.
-// Acknowledging stops repeat reminders; unacknowledging resumes on the next due sweep when repeat reminders are enabled.
-func (s *Service) Ack(ctx context.Context, dedupKey string, acknowledged bool) (model.NotificationAlert, error) {
+// When acknowledging, disabled alert kinds and alerts with newer failures than seenOccurredAt are left untouched.
+func (s *Service) Ack(ctx context.Context, dedupKey string, acknowledged bool, seenOccurredAt *time.Time) (model.NotificationAlert, error) {
 	key := strings.TrimSpace(dedupKey)
 	if key == "" {
 		return model.NotificationAlert{}, errors.ErrInvalidArgument.New("dedupKey is required.")
 	}
 	now := s.now()
-	var ackAt *time.Time
+	var (
+		updated  model.NotificationState
+		modified bool
+		err      error
+	)
 	if acknowledged {
-		ackAt = &now
+		ackAt := now
+		s.rulesMu.Lock()
+		alertCfg := s.effectiveAlertConfig(ctx)
+		updated, modified, err = s.store.UpdateNotificationStateAck(ctx, key, &ackAt, now, seenOccurredAt, alertCfg.DisabledKinds()...)
+		s.rulesMu.Unlock()
+	} else {
+		updated, modified, err = s.store.UpdateNotificationStateAck(ctx, key, nil, now, nil)
 	}
-	updated, err := s.store.UpdateNotificationStateAck(ctx, key, ackAt, now)
 	if err != nil {
 		return model.NotificationAlert{}, err
 	}
-	s.publishHealth(ctx)
+	if modified {
+		s.publishHealth(ctx)
+	}
 	alert := model.NotificationAlertFromState(updated, "")
 	if chID, ok := strings.CutPrefix(updated.FaultDomain, "channel:"); ok && chID != "" && s.store != nil {
 		if ch, chErr := s.store.Channel(ctx, chID); chErr == nil {

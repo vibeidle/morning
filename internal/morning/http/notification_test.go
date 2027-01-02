@@ -158,6 +158,22 @@ func TestNotificationHTTPAPI(t *testing.T) {
 		whKey := "ops:webhook_drop:" + string(wh.ID)
 
 		ackedTrue := true
+		staleSeen := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+		staleAckBody, _ := json.Marshal(NotificationAckReq{DedupKey: whKey, Acknowledged: &ackedTrue, SeenOccurredAt: &staleSeen})
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/notifications/alerts/ack", bytes.NewReader(staleAckBody))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST stale ack status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var staleAckResp struct {
+			Data NotificationAlertResp `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &staleAckResp); err != nil || staleAckResp.Data.AcknowledgedAt != nil {
+			t.Fatalf("stale seenOccurredAt ack must leave acknowledgedAt nil: %+v (err=%v)", staleAckResp, err)
+		}
+
 		ackBody, _ := json.Marshal(NotificationAckReq{DedupKey: chKey, Acknowledged: &ackedTrue})
 		rec = httptest.NewRecorder()
 		req = httptest.NewRequest(http.MethodPost, "/api/v1/notifications/alerts/ack", bytes.NewReader(ackBody))

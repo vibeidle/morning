@@ -9532,6 +9532,7 @@ export interface components {
         "http.NotificationAckReq": {
             acknowledged?: boolean;
             dedupKey: string;
+            seenOccurredAt?: string;
         };
         "http.NotificationAlertConfigReq": {
             automationFailures: components["schemas"]["http.NotificationAutomationFailuresReq"];

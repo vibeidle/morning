@@ -14,6 +14,7 @@ import (
 	"github.com/vibeidle/morning/internal/base/event"
 	base "github.com/vibeidle/morning/internal/base/model"
 	"github.com/vibeidle/morning/internal/morning/model"
+	"github.com/vibeidle/morning/pkg/database/sqltype"
 	"github.com/vibeidle/morning/pkg/errors"
 	"github.com/vibeidle/morning/pkg/xlog"
 )
@@ -163,7 +164,7 @@ func (s *Service) handleRunFinished(ctx context.Context, ev event.Event) {
 	case "failed":
 		s.rulesMu.Lock()
 		threshold := s.effectiveAlertConfig(ctx).AutomationFailures.Threshold
-		changed, createdKey, err := s.evaluateAutomationFailureAlertLocked(ctx, payload.AutomationID, "", threshold, false)
+		changed, createdKey, err := s.evaluateAutomationFailureAlertLocked(ctx, payload.AutomationID, "", threshold, false, ev.Time)
 		s.rulesMu.Unlock()
 		if err != nil {
 			xlog.WithError(zerolog.Ctx(ctx).Warn().Str("automationID", payload.AutomationID), err).Msg("Failed to evaluate automation failure alert")
@@ -188,6 +189,7 @@ func (s *Service) evaluateAutomationFailureAlertLocked(
 	automationName string,
 	threshold int,
 	pruneBelowThreshold bool,
+	observedAt time.Time,
 ) (changed bool, createdKey string, err error) {
 	if automationID == "" || s.store == nil {
 		return false, "", nil
@@ -219,7 +221,9 @@ func (s *Service) evaluateAutomationFailureAlertLocked(
 	}
 	now := s.now()
 	occurredAt := now
-	if pruneBelowThreshold {
+	if !observedAt.IsZero() {
+		occurredAt = observedAt.UTC()
+	} else if pruneBelowThreshold {
 		if recent, recErr := s.store.RecentNonCanceledTerminalAutomationAssignments(ctx, base.TaskID(automationID), watermark, 1); recErr == nil && len(recent) > 0 && !recent[0].FinishedAt.IsZero() {
 			occurredAt = recent[0].FinishedAt.UTC()
 		}
@@ -246,7 +250,11 @@ func (s *Service) evaluateAutomationFailureAlertLocked(
 		return false, "", err
 	}
 	if !created {
-		if pruneBelowThreshold && existing.OccurrenceCount == consec && existing.SourceName == autoName && existing.Title == title && existing.Summary == summary {
+		if existing.OccurrenceCount == consec &&
+			existing.SourceName == autoName &&
+			existing.Title == title &&
+			existing.Summary == summary &&
+			!sqltype.NormalizeTime(occurredAt).After(existing.LastOccurredAt) {
 			return false, "", nil
 		}
 		updated, updErr := s.store.UpdateNotificationStateObservation(ctx, key, autoName, title, summary, consec, occurredAt, now)
@@ -288,7 +296,7 @@ func (s *Service) reconcileAutomationFailuresForConfigLocked(ctx context.Context
 				continue
 			}
 		}
-		if _, _, evalErr := s.evaluateAutomationFailureAlertLocked(ctx, string(auto.ID), auto.Name, threshold, true); evalErr != nil {
+		if _, _, evalErr := s.evaluateAutomationFailureAlertLocked(ctx, string(auto.ID), auto.Name, threshold, true, time.Time{}); evalErr != nil {
 			xlog.WithError(zerolog.Ctx(ctx).Warn().Str("automationID", string(auto.ID)), evalErr).Msg("Failed to re-evaluate automation failure alert on config update")
 		}
 	}

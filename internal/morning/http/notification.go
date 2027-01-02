@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -19,7 +20,7 @@ type NotificationService interface {
 	UpdateAlertConfig(context.Context, model.NotificationAlertConfig) (model.NotificationAlertConfig, error)
 	Test(context.Context, string) (model.NotificationTestResult, error)
 	Alerts(context.Context) (model.NotificationAlertsSnapshot, error)
-	Ack(context.Context, string, bool) (model.NotificationAlert, error)
+	Ack(context.Context, string, bool, *time.Time) (model.NotificationAlert, error)
 	AckAll(context.Context) (int64, error)
 	Clear(context.Context, string) (bool, error)
 	Deliveries(context.Context, base.NotificationDeliveryID, int) (model.NotificationDeliveriesPage, error)
@@ -240,7 +241,7 @@ func (s *Service) handleAckNotificationAlert(c *gin.Context) {
 	if req.Acknowledged != nil {
 		acknowledged = *req.Acknowledged
 	}
-	updated, err := s.notifications.Ack(c.Request.Context(), req.DedupKey, acknowledged)
+	updated, err := s.notifications.Ack(c.Request.Context(), req.DedupKey, acknowledged, req.SeenOccurredAt)
 	if err != nil {
 		basehttp.Fail(c, err)
 		return

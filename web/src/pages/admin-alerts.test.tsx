@@ -475,8 +475,303 @@ describe("AdminAlertsPage (C1 v4)", () => {
     });
     expect(postSpy).toHaveBeenCalledTimes(1);
     expect(postSpy).toHaveBeenCalledWith("/api/v1/notifications/alerts/ack", {
-      body: { dedupKey: "ops:channel_offline:ch_1", acknowledged: true },
+      body: {
+        dedupKey: "ops:channel_offline:ch_1",
+        acknowledged: true,
+        seenOccurredAt: new Date(now - 60_000).toISOString(),
+      },
     });
+  });
+
+  it("tracks per-alert versioned timers (M1): resets on newer lastOccurredAt, preserves existing timer when another alert arrives, and ignores channel_offline suppression bumps", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const postSpy = vi.spyOn(client, "POST").mockImplementation(() => new Promise(() => {}) as never);
+
+    const t3 = "2027-01-02T12:00:03.000Z";
+    const t4 = "2027-01-02T12:00:04.000Z";
+    const makeRuleAlert = (id: string, name: string, count: number, lastOccurredAt: string) => ({
+      dedupKey: `ops:automation_failures:${id}`,
+      faultDomain: `automation:${id}`,
+      kind: "automation_failures" as const,
+      sourceID: id,
+      sourceName: name,
+      title: `${name} failed ${count} times in a row`,
+      occurrenceCount: count,
+      suppressedCount: 0,
+      firstTriggeredAt: t3,
+      lastOccurredAt,
+      updatedAt: lastOccurredAt,
+    });
+
+    const { queryClient } = renderAlertsPage({
+      alertsResp: {
+        activeCount: 1,
+        unacknowledgedCount: 1,
+        items: [makeRuleAlert("tsk_a", "Rule A", 3, t3)],
+      },
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText("Rule A 规则连续失败 3 次")).toBeTruthy();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900);
+    });
+    expect(postSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      queryClient.setQueryData(["notifications", "alerts"], {
+        activeCount: 1,
+        unacknowledgedCount: 1,
+        items: [makeRuleAlert("tsk_a", "Rule A", 4, t4)],
+      });
+      await vi.advanceTimersByTimeAsync(5);
+    });
+    expect(screen.getByText("Rule A 规则连续失败 4 次")).toBeTruthy();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120);
+    });
+    expect(postSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(880);
+    });
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(postSpy).toHaveBeenCalledWith("/api/v1/notifications/alerts/ack", {
+      body: {
+        dedupKey: "ops:automation_failures:tsk_a",
+        acknowledged: true,
+        seenOccurredAt: t4,
+      },
+    });
+
+    cleanup();
+    postSpy.mockClear();
+
+    const view2 = renderAlertsPage({
+      alertsResp: {
+        activeCount: 1,
+        unacknowledgedCount: 1,
+        items: [makeRuleAlert("tsk_a", "Rule A", 3, t3)],
+      },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900);
+    });
+    await act(async () => {
+      view2.queryClient.setQueryData(["notifications", "alerts"], {
+        activeCount: 2,
+        unacknowledgedCount: 2,
+        items: [
+          makeRuleAlert("tsk_a", "Rule A", 3, t3),
+          makeRuleAlert("tsk_b", "Rule B", 3, t4),
+        ],
+      });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(postSpy).toHaveBeenCalledWith("/api/v1/notifications/alerts/ack", {
+      body: {
+        dedupKey: "ops:automation_failures:tsk_a",
+        acknowledged: true,
+        seenOccurredAt: t3,
+      },
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900);
+    });
+    expect(postSpy).toHaveBeenCalledTimes(2);
+    expect(postSpy).toHaveBeenLastCalledWith("/api/v1/notifications/alerts/ack", {
+      body: {
+        dedupKey: "ops:automation_failures:tsk_b",
+        acknowledged: true,
+        seenOccurredAt: t4,
+      },
+    });
+
+    cleanup();
+    postSpy.mockClear();
+
+    const view3 = renderAlertsPage({
+      alertsResp: {
+        activeCount: 1,
+        unacknowledgedCount: 1,
+        items: [
+          {
+            dedupKey: "ops:channel_offline:ch_1",
+            faultDomain: "channel:ch_1",
+            kind: "channel_offline",
+            sourceID: "ch_1",
+            sourceName: "bot_1",
+            channelType: "telegram",
+            title: "bot_1 is offline",
+            occurrenceCount: 1,
+            suppressedCount: 1,
+            firstTriggeredAt: t3,
+            lastOccurredAt: t3,
+            updatedAt: t3,
+          },
+        ],
+      },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    await act(async () => {
+      view3.queryClient.setQueryData(["notifications", "alerts"], {
+        activeCount: 1,
+        unacknowledgedCount: 1,
+        items: [
+          {
+            dedupKey: "ops:channel_offline:ch_1",
+            faultDomain: "channel:ch_1",
+            kind: "channel_offline",
+            sourceID: "ch_1",
+            sourceName: "bot_1",
+            channelType: "telegram",
+            title: "bot_1 is offline",
+            occurrenceCount: 1,
+            suppressedCount: 2,
+            firstTriggeredAt: t3,
+            lastOccurredAt: t4,
+            updatedAt: t4,
+          },
+        ],
+      });
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(postSpy).toHaveBeenCalledWith("/api/v1/notifications/alerts/ack", {
+      body: {
+        dedupKey: "ops:channel_offline:ch_1",
+        acknowledged: true,
+        seenOccurredAt: t4,
+      },
+    });
+  });
+
+  it("deduplicates in-flight ACK across Alerts page and SidebarHealthIndicator sharing one QueryClient (M3)", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const postSpy = vi.spyOn(client, "POST").mockImplementation(() => new Promise(() => {}) as never);
+
+    const t3 = "2027-01-02T12:00:03.000Z";
+    renderAlertsPage({
+      alertsResp: {
+        activeCount: 1,
+        unacknowledgedCount: 1,
+        items: [
+          {
+            dedupKey: "ops:automation_failures:tsk_a",
+            faultDomain: "automation:tsk_a",
+            kind: "automation_failures",
+            sourceID: "tsk_a",
+            sourceName: "Rule A",
+            title: "Rule A failed 3 times in a row",
+            occurrenceCount: 3,
+            suppressedCount: 0,
+            firstTriggeredAt: t3,
+            lastOccurredAt: t3,
+            updatedAt: t3,
+          },
+        ],
+      },
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(210);
+    });
+    const healthTrigger = screen.getByRole("button", { name: "1 项告警，1 项未查看" });
+    fireEvent.click(healthTrigger);
+    expect(screen.getAllByText("Rule A 规则连续失败 3 次").length).toBe(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(860);
+    });
+    expect(postSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(postSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("silently retries auto-seen ACK after a failed attempt when alerts query refreshes (M4)", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const errToast = vi.spyOn(toast, "error").mockImplementation(() => "");
+    let postAttempt = 0;
+    const postSpy = vi.spyOn(client, "POST").mockImplementation(async () => {
+      postAttempt++;
+      if (postAttempt === 1) {
+        throw new Error("temporary network error");
+      }
+      return reply({});
+    });
+
+    const t3 = "2027-01-02T12:00:03.000Z";
+    const { queryClient } = renderAlertsPage({
+      alertsResp: {
+        activeCount: 1,
+        unacknowledgedCount: 1,
+        items: [
+          {
+            dedupKey: "ops:automation_failures:tsk_a",
+            faultDomain: "automation:tsk_a",
+            kind: "automation_failures",
+            sourceID: "tsk_a",
+            sourceName: "Rule A",
+            title: "Rule A failed 3 times in a row",
+            occurrenceCount: 3,
+            suppressedCount: 0,
+            firstTriggeredAt: t3,
+            lastOccurredAt: t3,
+            updatedAt: t3,
+          },
+        ],
+      },
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1050);
+    });
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(errToast).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(postSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["notifications", "alerts"] });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1050);
+    });
+    expect(postSpy).toHaveBeenCalledTimes(2);
+    expect(errToast).not.toHaveBeenCalled();
   });
 
   it("renders conditional sticky footer outside form, leaves dialog without subtitle, locks only conditions during save, shows save error in footer, and restores form focus", async () => {

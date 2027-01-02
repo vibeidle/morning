@@ -227,7 +227,11 @@ describe("SidebarHealthIndicator (B3 v4)", () => {
 
     expect(postSpy).toHaveBeenCalledTimes(1);
     expect(postSpy).toHaveBeenCalledWith("/api/v1/notifications/alerts/ack", {
-      body: { dedupKey: "ops:channel_offline:ch_1", acknowledged: true },
+      body: {
+        dedupKey: "ops:channel_offline:ch_1",
+        acknowledged: true,
+        seenOccurredAt: new Date(now - 120 * 60_000).toISOString(),
+      },
     });
   });
 });

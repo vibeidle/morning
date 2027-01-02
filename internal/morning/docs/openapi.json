@@ -11587,6 +11587,9 @@
                     },
                     "dedupKey": {
                         "type": "string"
+                    },
+                    "seenOccurredAt": {
+                        "type": "string"
                     }
                 },
                 "required": [

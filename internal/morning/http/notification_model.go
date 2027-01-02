@@ -143,8 +143,9 @@ type NotificationAlertConfigResp struct {
 
 // NotificationAckReq is the request body for POST /api/v1/notifications/alerts/ack.
 type NotificationAckReq struct {
-	DedupKey     string `json:"dedupKey" binding:"required"`
-	Acknowledged *bool  `json:"acknowledged,omitempty"`
+	DedupKey       string     `json:"dedupKey" binding:"required"`
+	Acknowledged   *bool      `json:"acknowledged,omitempty"`
+	SeenOccurredAt *time.Time `json:"seenOccurredAt,omitempty"`
 }
 
 // NotificationAckAllResp is returned by POST /api/v1/notifications/alerts/ack-all.

@@ -342,7 +342,7 @@ func TestChannelOfflineBackoffAckUnackAndRecovery(t *testing.T) {
 		}
 
 		clk.Advance(2 * time.Hour)
-		if _, err := svc.Ack(ctx, snap.Items[0].DedupKey, true); err != nil {
+		if _, err := svc.Ack(ctx, snap.Items[0].DedupKey, true, nil); err != nil {
 			t.Fatalf("Ack: %v", err)
 		}
 		snap, _ = svc.Alerts(ctx)
@@ -357,7 +357,7 @@ func TestChannelOfflineBackoffAckUnackAndRecovery(t *testing.T) {
 		}
 
 		clk.Advance(time.Hour)
-		if _, err := svc.Ack(ctx, snap.Items[0].DedupKey, false); err != nil {
+		if _, err := svc.Ack(ctx, snap.Items[0].DedupKey, false, nil); err != nil {
 			t.Fatalf("Unack: %v", err)
 		}
 		if ev.count(event.SystemNotificationDesktop) != 1 {
@@ -835,7 +835,7 @@ func TestOutboxFailuresR3AndR6AndAckPreservationAndAntiRecursion(t *testing.T) {
 			t.Fatalf("occurrenceCount = %d, want 2", h.Items[0].OccurrenceCount)
 		}
 
-		if _, err := svc.Ack(ctx, h.Items[0].DedupKey, true); err != nil {
+		if _, err := svc.Ack(ctx, h.Items[0].DedupKey, true, nil); err != nil {
 			t.Fatalf("Ack: %v", err)
 		}
 		clk.Advance(10 * time.Minute)
@@ -1472,7 +1472,7 @@ func TestOutboxRetryChainAutoResolvesAndNextIndependentFailureAlerts(t *testing.
 		if snap.ActiveCount != 1 {
 			t.Fatalf("initial activeCount = %d, want 1", snap.ActiveCount)
 		}
-		if _, err := svc.Ack(ctx, snap.Items[0].DedupKey, true); err != nil {
+		if _, err := svc.Ack(ctx, snap.Items[0].DedupKey, true, nil); err != nil {
 			t.Fatalf("Ack: %v", err)
 		}
 
@@ -1601,7 +1601,7 @@ func TestOutboxWindowArrivalBoundaryWithClearAndAck(t *testing.T) {
 		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob4.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
 
 		clk.Advance(time.Second)
-		acked, err := svc.Ack(ctx, key, true)
+		acked, err := svc.Ack(ctx, key, true, nil)
 		if err != nil || acked.AcknowledgedAt == nil {
 			t.Fatalf("Ack: (%+v, %v)", acked, err)
 		}
@@ -1635,7 +1635,7 @@ func TestOutboxFlushDoesNotOverwriteConcurrentAck(t *testing.T) {
 		key := "ops:outbox_failed:" + string(ch.ID)
 
 		for i := range 5 {
-			if _, err := svc.Ack(ctx, key, false); err != nil {
+			if _, err := svc.Ack(ctx, key, false, nil); err != nil {
 				t.Fatalf("reset unack %d: %v", i, err)
 			}
 			clk.Advance(5 * time.Second)
@@ -1656,7 +1656,7 @@ func TestOutboxFlushDoesNotOverwriteConcurrentAck(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				_, ackErr = svc.Ack(ctx, key, true)
+				_, ackErr = svc.Ack(ctx, key, true, nil)
 			}()
 			close(start)
 			wg.Wait()
@@ -1879,7 +1879,7 @@ func TestAutomationConsecutiveFailuresUncappedAboveFifty(t *testing.T) {
 			addRun("failed")
 		}
 		key := "ops:automation_failures:" + string(auto.ID)
-		if _, err := svc.Ack(ctx, key, true); err != nil {
+		if _, err := svc.Ack(ctx, key, true, nil); err != nil {
 			t.Fatalf("Ack: %v", err)
 		}
 
@@ -1918,7 +1918,7 @@ func TestOutboxPendingRetryPreservesAckThroughSweepAndMultiHopRetry(t *testing.T
 		svc.FlushOutboxWindow(ctx)
 		svc.FlushAlertBurst(ctx)
 		key := "ops:outbox_failed:" + string(ch.ID)
-		if _, err := svc.Ack(ctx, key, true); err != nil {
+		if _, err := svc.Ack(ctx, key, true, nil); err != nil {
 			t.Fatalf("Ack: %v", err)
 		}
 		ev.reset()
@@ -2073,7 +2073,7 @@ func TestOutboxQuickMultiHopRetrySweepBeforeFlushWindow(t *testing.T) {
 		svc.FlushOutboxWindow(ctx)
 		clk.Advance(15 * time.Second)
 		svc.FlushAlertBurst(ctx)
-		if _, err := svc.Ack(ctx, key, true); err != nil {
+		if _, err := svc.Ack(ctx, key, true, nil); err != nil {
 			t.Fatalf("Ack at 00:00:45: %v", err)
 		}
 		ev.reset()

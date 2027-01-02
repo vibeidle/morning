@@ -78,7 +78,11 @@ export default function AdminAlertsPage() {
     () => sortAlertsStable(alertsQuery.data?.items ?? []),
     [alertsQuery.data?.items],
   );
-  useMarkAlertsSeen(sortedItems, alertsQuery.isSuccess && sortedItems.length > 0);
+  useMarkAlertsSeen(
+    sortedItems,
+    alertsQuery.isSuccess && sortedItems.length > 0,
+    alertsQuery.dataUpdatedAt,
+  );
 
   const condReady = alertConfigQuery.data !== undefined;
   const savedAlertConfig = useMemo(

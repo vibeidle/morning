@@ -1,4 +1,4 @@
-import { queryOptions, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { client, unwrap, type Schemas } from "@/lib/api";
 import { hasLocalAdministrator, testDesktopNotification } from "@/lib/bridge";
@@ -114,10 +114,18 @@ export async function sendNotificationTest(channel: NotificationChannelKind): Pr
   );
 }
 
-export async function ackNotificationAlert(dedupKey: string, acknowledged: boolean): Promise<NotificationAlertResp> {
+export async function ackNotificationAlert(
+  dedupKey: string,
+  acknowledged: boolean,
+  seenOccurredAt?: string,
+): Promise<NotificationAlertResp> {
   return unwrap<NotificationAlertResp>(
     client.POST("/api/v1/notifications/alerts/ack", {
-      body: { dedupKey, acknowledged },
+      body: {
+        dedupKey,
+        acknowledged,
+        ...(seenOccurredAt ? { seenOccurredAt } : {}),
+      },
     }),
   );
 }
@@ -154,89 +162,167 @@ export function useNotificationHealthEvents(enabled = true) {
   );
 }
 
-/**
- * useMarkAlertsSeen marks rendered unseen alerts as viewed after 1 second while active,
- * visible, and focused. It calls POST /api/v1/notifications/alerts/ack per rendered
- * dedupKey (never ack-all) and suppresses errors silently.
- */
-export function useMarkAlertsSeen(items: readonly NotificationAlertResp[], active: boolean) {
-  const queryClient = useQueryClient();
-  const inFlightRef = useRef<Set<string>>(new Set());
+type SeenAlertMeta = {
+  version: string;
+  lastOccurredAt?: string;
+};
 
-  const unseenKeys: string[] = [];
-  const seenKeySet = new Set<string>();
-  for (const item of items) {
-    const key = item.dedupKey;
-    if (!key || item.acknowledgedAt || seenKeySet.has(key)) continue;
-    seenKeySet.add(key);
-    unseenKeys.push(key);
+type SeenTimerEntry = {
+  version: string;
+  timer: number;
+};
+
+const seenAckInFlight = new WeakMap<QueryClient, Set<string>>();
+
+function getSeenAckInFlight(queryClient: QueryClient): Set<string> {
+  let set = seenAckInFlight.get(queryClient);
+  if (!set) {
+    set = new Set<string>();
+    seenAckInFlight.set(queryClient, set);
   }
-  unseenKeys.sort();
-  const unseenSig = unseenKeys.join("\0");
+  return set;
+}
+
+function seenVersionForAlert(item: NotificationAlertResp): string {
+  return item.kind === "channel_offline" ? "offline" : (item.lastOccurredAt ?? "");
+}
+
+/**
+ * useMarkAlertsSeen tracks per-alert visibility timers (1 second while active, visible,
+ * and focused) keyed by dedupKey and failure version. It shares in-flight dedup state
+ * across components via QueryClient, passes seenOccurredAt on each per-key ack request,
+ * and silently retries on a subsequent query refresh if a prior attempt failed.
+ */
+export function useMarkAlertsSeen(
+  items: readonly NotificationAlertResp[],
+  active: boolean,
+  refreshToken = 0,
+) {
+  const queryClient = useQueryClient();
+  const timersRef = useRef<Map<string, SeenTimerEntry>>(new Map());
+  const attemptedRef = useRef<Map<string, { version: string; refreshToken: number }>>(new Map());
+  const latestRef = useRef<Map<string, SeenAlertMeta>>(new Map());
+  const activeRef = useRef(active);
+  const refreshTokenRef = useRef(refreshToken);
+
+  const reconcileRef = useRef<() => void>(() => {});
+  reconcileRef.current = () => {
+    const timers = timersRef.current;
+    const latest = latestRef.current;
+    const attempted = attemptedRef.current;
+    const inFlight = getSeenAckInFlight(queryClient);
+
+    for (const [key, entry] of timers) {
+      const cur = latest.get(key);
+      if (!cur || cur.version !== entry.version) {
+        window.clearTimeout(entry.timer);
+        timers.delete(key);
+      }
+    }
+    for (const key of Array.from(attempted.keys())) {
+      if (!latest.has(key)) {
+        attempted.delete(key);
+      }
+    }
+
+    const visibleAndFocused =
+      activeRef.current && document.visibilityState === "visible" && document.hasFocus();
+    if (!visibleAndFocused) {
+      for (const entry of timers.values()) {
+        window.clearTimeout(entry.timer);
+      }
+      timers.clear();
+      return;
+    }
+
+    const tokenNow = refreshTokenRef.current;
+    for (const [key, meta] of latest) {
+      if (timers.has(key)) continue;
+      const inFlightKey = `${key}\u0000${meta.version}`;
+      if (inFlight.has(inFlightKey)) continue;
+      const prevAttempt = attempted.get(key);
+      if (prevAttempt && prevAttempt.version === meta.version && prevAttempt.refreshToken === tokenNow) {
+        continue;
+      }
+      const version = meta.version;
+      const timer = window.setTimeout(() => {
+        const currentTimer = timers.get(key);
+        if (currentTimer?.timer === timer) {
+          timers.delete(key);
+        }
+        if (!activeRef.current || document.visibilityState !== "visible" || !document.hasFocus()) {
+          return;
+        }
+        const live = latestRef.current.get(key);
+        if (!live || live.version !== version) {
+          return;
+        }
+        attemptedRef.current.set(key, { version, refreshToken: refreshTokenRef.current });
+        if (inFlight.has(inFlightKey)) {
+          return;
+        }
+        inFlight.add(inFlightKey);
+        void ackNotificationAlert(key, true, live.lastOccurredAt)
+          .then(() => {
+            void queryClient.invalidateQueries({ queryKey: notificationKeys.alerts() });
+          })
+          .catch(() => {})
+          .finally(() => {
+            inFlight.delete(inFlightKey);
+          });
+      }, 1000);
+      timers.set(key, { version, timer });
+    }
+  };
 
   useEffect(() => {
-    if (!active || !unseenSig) return;
-    const keys = unseenSig.split("\0");
-    let timer: number | null = null;
-    let disposed = false;
-
-    const isVisibleAndFocused = () =>
-      document.visibilityState === "visible" && document.hasFocus();
-
-    const clearTimer = () => {
-      if (timer !== null) {
-        window.clearTimeout(timer);
-        timer = null;
-      }
-    };
-
-    const fire = () => {
-      timer = null;
-      if (disposed || !isVisibleAndFocused()) return;
-      const toSend = keys.filter((key) => !inFlightRef.current.has(key));
-      if (toSend.length === 0) return;
-      for (const key of toSend) {
-        inFlightRef.current.add(key);
-      }
-      void Promise.allSettled(
-        toSend.map((key) =>
-          ackNotificationAlert(key, true).finally(() => {
-            inFlightRef.current.delete(key);
-          }),
-        ),
-      ).then((results) => {
-        if (results.some((r) => r.status === "fulfilled")) {
-          void queryClient.invalidateQueries({ queryKey: notificationKeys.alerts() });
-        }
+    activeRef.current = active;
+    refreshTokenRef.current = refreshToken;
+    const nextMap = new Map<string, SeenAlertMeta>();
+    for (const item of items) {
+      const key = item.dedupKey;
+      if (!key || item.acknowledgedAt || nextMap.has(key)) continue;
+      nextMap.set(key, {
+        version: seenVersionForAlert(item),
+        lastOccurredAt: item.lastOccurredAt,
       });
-    };
+    }
+    latestRef.current = nextMap;
+    reconcileRef.current();
+  }, [active, items, queryClient, refreshToken]);
 
-    const schedule = () => {
-      if (disposed || !isVisibleAndFocused()) {
-        clearTimer();
-        return;
+  useEffect(() => {
+    const timers = timersRef.current;
+    const attempted = attemptedRef.current;
+    if (!active) {
+      for (const entry of timers.values()) {
+        window.clearTimeout(entry.timer);
       }
-      if (timer === null) {
-        timer = window.setTimeout(fire, 1000);
+      timers.clear();
+      attempted.clear();
+      return;
+    }
+    const onVisibilityOrFocus = () => reconcileRef.current();
+    const onBlur = () => {
+      for (const entry of timers.values()) {
+        window.clearTimeout(entry.timer);
       }
+      timers.clear();
     };
-
-    const onVisibilityOrFocus = () => schedule();
-    const onBlur = () => clearTimer();
-
     document.addEventListener("visibilitychange", onVisibilityOrFocus);
     window.addEventListener("focus", onVisibilityOrFocus);
     window.addEventListener("blur", onBlur);
-    schedule();
-
     return () => {
-      disposed = true;
-      clearTimer();
+      for (const entry of timers.values()) {
+        window.clearTimeout(entry.timer);
+      }
+      timers.clear();
+      attempted.clear();
       document.removeEventListener("visibilitychange", onVisibilityOrFocus);
       window.removeEventListener("focus", onVisibilityOrFocus);
       window.removeEventListener("blur", onBlur);
     };
-  }, [active, queryClient, unseenSig]);
+  }, [active, queryClient]);
 }
 
 /**

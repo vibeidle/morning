@@ -149,7 +149,7 @@ func TestAlertConfigDisableReenableAckAllAndBurst(t *testing.T) {
 		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(chA.ID), Data: mustJSON(t, map[string]any{"since": sinceA})})
 		clk.Advance(15 * time.Second)
 		svc.FlushAlertBurst(ctx)
-		ackA, err := svc.Ack(ctx, "ops:channel_offline:"+string(chA.ID), true)
+		ackA, err := svc.Ack(ctx, "ops:channel_offline:"+string(chA.ID), true, nil)
 		if err != nil || ackA.AcknowledgedAt == nil {
 			t.Fatalf("Ack(chA): (%+v, %v)", ackA, err)
 		}
@@ -411,7 +411,7 @@ func TestAlertConfigAutomationThresholdImmediateEvaluation(t *testing.T) {
 		}
 
 		clk.Advance(5 * time.Minute)
-		acked, err := svc.Ack(ctx, snap.Items[0].DedupKey, true)
+		acked, err := svc.Ack(ctx, snap.Items[0].DedupKey, true, nil)
 		if err != nil || acked.AcknowledgedAt == nil {
 			t.Fatalf("Ack: (%+v, %v)", acked, err)
 		}
@@ -952,7 +952,7 @@ func TestAlertConfigB6NewFailureReopensSeenAlertAndResumesCooldownReminder(t *te
 		clk.Advance(15 * time.Second)
 		svc.FlushAlertBurst(ctx)
 		autoKey := "ops:automation_failures:" + string(auto.ID)
-		if _, err := svc.Ack(ctx, autoKey, true); err != nil {
+		if _, err := svc.Ack(ctx, autoKey, true, nil); err != nil {
 			t.Fatalf("Ack(auto): %v", err)
 		}
 		if snap, _ := svc.Alerts(ctx); snap.UnacknowledgedCount != 0 {
@@ -983,7 +983,7 @@ func TestAlertConfigB6NewFailureReopensSeenAlertAndResumesCooldownReminder(t *te
 		clk.Advance(15 * time.Second)
 		svc.FlushAlertBurst(ctx)
 		offKey := "ops:channel_offline:" + string(ch.ID)
-		if _, err := svc.Ack(ctx, offKey, true); err != nil {
+		if _, err := svc.Ack(ctx, offKey, true, nil); err != nil {
 			t.Fatalf("Ack(offline): %v", err)
 		}
 		if _, err := svc.Clear(ctx, offKey); !errors.Is(err, errors.ErrInvalidArgument) {
@@ -1001,6 +1001,224 @@ func TestAlertConfigB6NewFailureReopensSeenAlertAndResumesCooldownReminder(t *te
 		snapOff, err := store.NotificationState(ctx, offKey)
 		if err != nil || snapOff.AcknowledgedAt == nil || snapOff.SuppressedCount != 1 {
 			t.Fatalf("suppressed outbox failure must keep channel_offline acknowledged: (%+v, %v)", snapOff, err)
+		}
+	})
+}
+
+// TestAlertConfigM2LateAckCannotHideNewFailureOrDisabledKind verifies M2:
+// (1) a stale ACK carrying an older seenOccurredAt cannot acknowledge a newer failure or suppress reminders;
+// (2) an ACK arriving while an alert kind is disabled cannot mark the hidden alert seen.
+func TestAlertConfigM2LateAckCannotHideNewFailureOrDisabledKind(t *testing.T) {
+	t.Parallel()
+
+	t.Run("newer_failure_in_flight", func(t *testing.T) {
+		t.Parallel()
+		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+			ctx := t.Context()
+			t0 := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+			clk := newFakeClock(t0)
+			ev := &fakeEvents{}
+			svc := notify.New(store, ev, notify.Options{
+				Clock:         clk.Now,
+				BurstWindow:   15 * time.Second,
+				DisableTimers: true,
+			})
+
+			auto := createTestAutomationForAlert(t, store, "Rule M2 Newer", true, "", clk.Now())
+			for range 3 {
+				clk.Advance(time.Second)
+				rid := addTestAutomationRun(t, store, clk, auto, "failed")
+				svc.HandleEvent(ctx, event.Event{
+					Type: event.RunFinished,
+					Time: clk.Now(),
+					Data: mustJSON(t, model.RunFinished{RunID: rid, AutomationID: string(auto.ID), Status: "failed"}),
+				})
+			}
+
+			snap3, err := svc.Alerts(ctx)
+			if err != nil || snap3.ActiveCount != 1 || snap3.Items[0].OccurrenceCount != 3 {
+				t.Fatalf("alerts after 3 failures = (%+v, %v)", snap3, err)
+			}
+			key := snap3.Items[0].DedupKey
+			seenAt := snap3.Items[0].LastOccurredAt
+
+			clk.Advance(2 * time.Second)
+			r4 := addTestAutomationRun(t, store, clk, auto, "failed")
+			svc.HandleEvent(ctx, event.Event{
+				Type: event.RunFinished,
+				Time: clk.Now(),
+				Data: mustJSON(t, model.RunFinished{RunID: r4, AutomationID: string(auto.ID), Status: "failed"}),
+			})
+
+			clk.Advance(30 * time.Millisecond)
+			staleResp, err := svc.Ack(ctx, key, true, &seenAt)
+			if err != nil {
+				t.Fatalf("late Ack err: %v", err)
+			}
+			if staleResp.AcknowledgedAt != nil || staleResp.OccurrenceCount != 4 {
+				t.Fatalf("late Ack must leave 4th failure unseen: %+v", staleResp)
+			}
+			snap4, err := svc.Alerts(ctx)
+			if err != nil || snap4.UnacknowledgedCount != 1 || snap4.Items[0].AcknowledgedAt != nil {
+				t.Fatalf("alerts after late Ack = (%+v, %v), want unacked=1", snap4, err)
+			}
+
+			clk.Advance(15 * time.Second)
+			svc.FlushAlertBurst(ctx)
+			if ev.count(event.SystemAlert) != 1 {
+				t.Fatalf("FlushAlertBurst system.alert = %d, want 1", ev.count(event.SystemAlert))
+			}
+
+			clk.Advance(30 * time.Hour)
+			if err := svc.Sweep(ctx); err != nil {
+				t.Fatalf("Sweep(+30h): %v", err)
+			}
+			if ev.count(event.SystemAlert) != 2 {
+				t.Fatalf("Sweep(+30h) system.alert = %d, want 2", ev.count(event.SystemAlert))
+			}
+		})
+	})
+
+	t.Run("disabled_kind_interleaved", func(t *testing.T) {
+		t.Parallel()
+		dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+			ctx := t.Context()
+			t0 := time.Date(2027, 1, 2, 1, 0, 0, 0, time.UTC)
+			clk := newFakeClock(t0)
+			ev := &fakeEvents{}
+			svc := notify.New(store, ev, notify.Options{
+				Clock:         clk.Now,
+				BurstWindow:   15 * time.Second,
+				DisableTimers: true,
+			})
+
+			auto := createTestAutomationForAlert(t, store, "Rule M2 Disabled", true, "", clk.Now())
+			for range 3 {
+				clk.Advance(time.Second)
+				rid := addTestAutomationRun(t, store, clk, auto, "failed")
+				svc.HandleEvent(ctx, event.Event{
+					Type: event.RunFinished,
+					Time: clk.Now(),
+					Data: mustJSON(t, model.RunFinished{RunID: rid, AutomationID: string(auto.ID), Status: "failed"}),
+				})
+			}
+
+			snap3, err := svc.Alerts(ctx)
+			if err != nil || snap3.ActiveCount != 1 {
+				t.Fatalf("alerts after 3 failures = (%+v, %v)", snap3, err)
+			}
+			key := snap3.Items[0].DedupKey
+			seenAt := snap3.Items[0].LastOccurredAt
+
+			cfg := model.DefaultNotificationAlertConfig()
+			cfg.AutomationFailures.Enabled = false
+			if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
+				t.Fatalf("disable automationFailures: %v", err)
+			}
+
+			clk.Advance(time.Second)
+			if _, err := svc.Ack(ctx, key, true, &seenAt); err != nil {
+				t.Fatalf("Ack while disabled: %v", err)
+			}
+			stHidden, err := store.NotificationState(ctx, key)
+			if err != nil || stHidden.AcknowledgedAt != nil {
+				t.Fatalf("Ack while disabled must not set acknowledged_at: (%+v, %v)", stHidden, err)
+			}
+
+			ev.reset()
+			cfg.AutomationFailures.Enabled = true
+			if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
+				t.Fatalf("re-enable automationFailures: %v", err)
+			}
+			snapReopen, err := svc.Alerts(ctx)
+			if err != nil || snapReopen.ActiveCount != 1 || snapReopen.UnacknowledgedCount != 1 || snapReopen.Items[0].AcknowledgedAt != nil {
+				t.Fatalf("reopened alert must remain unseen: (%+v, %v)", snapReopen, err)
+			}
+
+			clk.Advance(15 * time.Second)
+			svc.FlushAlertBurst(ctx)
+			if ev.count(event.SystemAlert) != 1 {
+				t.Fatalf("reopened alert must notify once on burst flush, got %d", ev.count(event.SystemAlert))
+			}
+		})
+	})
+}
+
+// TestAlertConfigM5DelayedRunFinishedUsesPersistedFinishedAtAndPreservesAck verifies M5:
+// when UpdateAlertConfig recalculates a persisted 3rd failure before its RunFinished event is
+// consumed, acknowledging it and later delivering the delayed RunFinished(Time=FinishedAt) keeps
+// acknowledged_at intact, while a genuine 4th failure clears acknowledged_at.
+func TestAlertConfigM5DelayedRunFinishedUsesPersistedFinishedAtAndPreservesAck(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		t0 := time.Date(2027, 1, 2, 2, 0, 0, 0, time.UTC)
+		clk := newFakeClock(t0)
+		ev := &fakeEvents{}
+		svc := notify.New(store, ev, notify.Options{
+			Clock:         clk.Now,
+			BurstWindow:   15 * time.Second,
+			DisableTimers: true,
+		})
+
+		auto := createTestAutomationForAlert(t, store, "Rule M5 Delayed", true, "", clk.Now())
+		for range 2 {
+			clk.Advance(time.Second)
+			rid := addTestAutomationRun(t, store, clk, auto, "failed")
+			svc.HandleEvent(ctx, event.Event{
+				Type: event.RunFinished,
+				Time: clk.Now(),
+				Data: mustJSON(t, model.RunFinished{RunID: rid, AutomationID: string(auto.ID), Status: "failed"}),
+			})
+		}
+
+		r3 := addTestAutomationRun(t, store, clk, auto, "failed")
+		t3 := clk.Now()
+
+		cfg := model.DefaultNotificationAlertConfig()
+		if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
+			t.Fatalf("UpdateAlertConfig: %v", err)
+		}
+		snap, err := svc.Alerts(ctx)
+		if err != nil || snap.ActiveCount != 1 || snap.Items[0].OccurrenceCount != 3 || !snap.Items[0].LastOccurredAt.Equal(t3) {
+			t.Fatalf("after recalc alerts = (%+v, %v), want count=3 lastOccurredAt=%v", snap, err, t3)
+		}
+		key := snap.Items[0].DedupKey
+
+		clk.Advance(time.Second)
+		if _, err := svc.Ack(ctx, key, true, &t3); err != nil {
+			t.Fatalf("Ack at T4: %v", err)
+		}
+
+		clk.Advance(time.Second)
+		svc.HandleEvent(ctx, event.Event{
+			Type: event.RunFinished,
+			Time: t3,
+			Data: mustJSON(t, model.RunFinished{RunID: r3, AutomationID: string(auto.ID), Status: "failed"}),
+		})
+
+		snapAfterDelayed, err := svc.Alerts(ctx)
+		if err != nil || snapAfterDelayed.ActiveCount != 1 || snapAfterDelayed.UnacknowledgedCount != 0 ||
+			snapAfterDelayed.Items[0].AcknowledgedAt == nil ||
+			snapAfterDelayed.Items[0].OccurrenceCount != 3 ||
+			!snapAfterDelayed.Items[0].LastOccurredAt.Equal(t3) {
+			t.Fatalf("delayed 3rd RunFinished must preserve ack and lastOccurredAt: (%+v, %v)", snapAfterDelayed, err)
+		}
+
+		r4 := addTestAutomationRun(t, store, clk, auto, "failed")
+		t6 := clk.Now()
+		svc.HandleEvent(ctx, event.Event{
+			Type: event.RunFinished,
+			Time: t6,
+			Data: mustJSON(t, model.RunFinished{RunID: r4, AutomationID: string(auto.ID), Status: "failed"}),
+		})
+
+		snap4, err := svc.Alerts(ctx)
+		if err != nil || snap4.ActiveCount != 1 || snap4.UnacknowledgedCount != 1 ||
+			snap4.Items[0].AcknowledgedAt != nil ||
+			snap4.Items[0].OccurrenceCount != 4 ||
+			!snap4.Items[0].LastOccurredAt.Equal(t6) {
+			t.Fatalf("4th failure must reopen alert: (%+v, %v)", snap4, err)
 		}
 	})
 }

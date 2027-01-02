@@ -274,7 +274,17 @@ func (s *Store) UpdateNotificationClearWatermark(ctx context.Context, automation
 }
 
 // UpdateNotificationStateAck sets or clears acknowledged_at on an active operational alert.
-func (s *Store) UpdateNotificationStateAck(ctx context.Context, dedupKey string, acknowledgedAt *time.Time, updatedAt time.Time) (model.NotificationState, error) {
+// When acknowledgedAt is non-nil, alert kinds listed in excludeKinds are never modified, and when
+// seenOccurredAt is non-nil, non-channel_offline alerts with last_occurred_at > seenOccurredAt are
+// skipped so late acknowledgements cannot hide newer failures. It returns modified=true only when updated.
+func (s *Store) UpdateNotificationStateAck(
+	ctx context.Context,
+	dedupKey string,
+	acknowledgedAt *time.Time,
+	updatedAt time.Time,
+	seenOccurredAt *time.Time,
+	excludeKinds ...string,
+) (model.NotificationState, bool, error) {
 	ut := sqltype.NormalizeTime(updatedAt)
 	var ackVal any
 	if acknowledgedAt != nil {
@@ -282,22 +292,43 @@ func (s *Store) UpdateNotificationStateAck(ctx context.Context, dedupKey string,
 		ackVal = t
 	}
 	var updated model.NotificationState
+	var modified bool
 	err := s.writeTx(ctx, func(tx *gorm.DB) error {
-		res := tx.Model(&model.NotificationState{}).
-			Where("dedup_key = ?", dedupKey).
-			Updates(map[string]any{
-				"acknowledged_at": ackVal,
-				"updated_at":      ut,
-			})
+		if err := tx.Where("dedup_key = ?", dedupKey).First(&updated).Error; err != nil {
+			if stderrors.Is(err, gorm.ErrRecordNotFound) {
+				return errors.ErrNotFound
+			}
+			return err
+		}
+		q := tx.Model(&model.NotificationState{}).Where("dedup_key = ?", dedupKey)
+		if acknowledgedAt != nil {
+			if len(excludeKinds) > 0 {
+				q = q.Where("kind NOT IN ?", excludeKinds)
+			}
+			if seenOccurredAt != nil && !seenOccurredAt.IsZero() {
+				seen := sqltype.NormalizeTime(*seenOccurredAt)
+				q = q.Where("(kind = ? OR last_occurred_at <= ?)", model.NotificationKindChannelOffline, seen)
+			}
+		}
+		res := q.Updates(map[string]any{
+			"acknowledged_at": ackVal,
+			"updated_at":      ut,
+		})
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected == 0 {
-			return errors.ErrNotFound
+			return nil
 		}
-		return tx.Where("dedup_key = ?", dedupKey).First(&updated).Error
+		modified = true
+		var reloaded model.NotificationState
+		if err := tx.Where("dedup_key = ?", dedupKey).First(&reloaded).Error; err != nil {
+			return err
+		}
+		updated = reloaded
+		return nil
 	})
-	return updated, err
+	return updated, modified, err
 }
 
 // AckAllNotificationStates marks all currently unacknowledged alerts as acknowledged,

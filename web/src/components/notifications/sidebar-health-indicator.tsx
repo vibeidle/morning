@@ -51,7 +51,11 @@ export function SidebarHealthIndicator({
     [alertsQuery.data?.items],
   );
 
-  useMarkAlertsSeen(items, isAdmin && open && alertsQuery.isSuccess && items.length > 0);
+  useMarkAlertsSeen(
+    items,
+    isAdmin && open && alertsQuery.isSuccess && items.length > 0,
+    alertsQuery.dataUpdatedAt,
+  );
 
   if (!isAdmin || activeCount <= 0) {
     return null;
