@@ -8,6 +8,7 @@ import { Page, PageHeader } from "@/components/layout/page";
 import { ChannelsPanel } from "@/components/settings/channels-panel";
 import { SettingsShell } from "@/components/settings/settings-surface";
 import { LibraryShell } from "@/components/library/library-shell";
+import { TooltipProvider } from "@/components/ui/menu";
 import { client } from "@/lib/api";
 import { chooseLocale } from "@/locales/locale-state";
 import { shellText } from "@/locales/library";
@@ -77,7 +78,7 @@ it("shows keyboard shortcuts and API documentation in the desktop More menu and 
     history: createMemoryHistory({ initialEntries: ["/assistant"] }),
   });
 
-  render(<QueryClientProvider client={query}><RouterProvider router={router} /></QueryClientProvider>);
+  render(<QueryClientProvider client={query}><TooltipProvider><RouterProvider router={router} /></TooltipProvider></QueryClientProvider>);
   const primarySidebar = within(await screen.findByRole("complementary"));
   expect(primarySidebar.queryByRole("button", { name: shellText("ShellKeyboardShortcuts") })).toBeNull();
   fireEvent.pointerDown(primarySidebar.getByRole("button", { name: shellText("ShellMore") }), { button: 0, ctrlKey: false, pointerType: "mouse" });
@@ -140,7 +141,7 @@ it("opens the Settings library via Cmd+, and navigates Channels + to Channel set
     history: createMemoryHistory({ initialEntries: ["/assistant"] }),
   });
 
-  render(<QueryClientProvider client={query}><RouterProvider router={router} /></QueryClientProvider>);
+  render(<QueryClientProvider client={query}><TooltipProvider><RouterProvider router={router} /></TooltipProvider></QueryClientProvider>);
   const nav = within(await screen.findByRole("navigation", { name: shellText("ShellMainNavigation") }));
   expect(await nav.findByText("2")).toBeTruthy();
   expect((await nav.findByRole("link", { name: "Team Slack" })).getAttribute("href")).toBe("/channels/ch_1");
@@ -162,7 +163,7 @@ it("opens the Settings library via Cmd+, and navigates Channels + to Channel set
     "General", "Channels", "Storage", "Models", "About",
   ]);
   expect(settingsNav.getAllByRole("button").map(el => el.textContent)).toEqual([
-    "Alerts & notifications", "Network", "Tools & skills", "Plugins",
+    "Network", "Tools & skills", "Plugins", "Alerts & notifications",
   ]);
   expect(settingsNav.queryByText("Security & storage")).toBeNull();
   expect(settingsNav.queryByText("Signing keys")).toBeNull();
@@ -205,7 +206,7 @@ it("opens QuickOpen with zero /library/files network requests on empty query", a
     history: createMemoryHistory({ initialEntries: ["/assistant"] }),
   });
 
-  render(<QueryClientProvider client={query}><RouterProvider router={router} /></QueryClientProvider>);
+  render(<QueryClientProvider client={query}><TooltipProvider><RouterProvider router={router} /></TooltipProvider></QueryClientProvider>);
   await screen.findByRole("navigation", { name: shellText("ShellMainNavigation") });
   get.mockClear();
 
@@ -234,7 +235,7 @@ it("anchors Files & attachments at the bottom of LibraryShell and collapses belo
     history: createMemoryHistory({ initialEntries: ["/library"] }),
   });
 
-  render(<QueryClientProvider client={query}><RouterProvider router={router} /></QueryClientProvider>);
+  render(<QueryClientProvider client={query}><TooltipProvider><RouterProvider router={router} /></TooltipProvider></QueryClientProvider>);
   const aside = await screen.findByRole("complementary", { name: shellText("ShellLibrary") });
   expect(aside.className).toContain("hidden");
   expect(aside.className).toContain("subnav:flex");
@@ -256,11 +257,11 @@ it("renders the 8-category settings accordion in exact order, expands Network an
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   query.setQueryData(["me"], { kind: "apikey", admin: true, channelPermissions: [] });
   const router = createAppRouter(query, createMemoryHistory({ initialEntries: ["/admin/system"] }));
-  render(<QueryClientProvider client={query}><RouterProvider router={router} /></QueryClientProvider>);
+  render(<QueryClientProvider client={query}><TooltipProvider><RouterProvider router={router} /></TooltipProvider></QueryClientProvider>);
 
   const settingsNav = within(await screen.findByRole("navigation", { name: shellText("ShellSettings") }));
   const topOrder = Array.from(settingsNav.getByRole("link", { name: "General" }).parentElement!.children).map(el => el.textContent?.trim());
-  expect(topOrder).toEqual(["General", "Alerts & notifications", "Network", "Channels", "Storage", "Models", "Tools & skills", "Plugins", "About"]);
+  expect(topOrder).toEqual(["General", "Network", "Channels", "Storage", "Models", "Tools & skills", "Plugins", "Alerts & notifications", "About"]);
 
   fireEvent.click(settingsNav.getByRole("button", { name: "Alerts & notifications" }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/admin/alerts"));

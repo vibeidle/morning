@@ -131,7 +131,7 @@ func (s *Store) IncrementNotificationStateSuppressed(ctx context.Context, dedupK
 }
 
 // IncrementNotificationStateOccurrence atomically increments occurrence_count and updates summary/title/last_occurred_at
-// on an active alert without ever overwriting acknowledged_at, first_triggered_at, or last_notified_at.
+// on an active alert, clearing acknowledged_at when a newer occurrence arrives while preserving first_triggered_at and last_notified_at.
 func (s *Store) IncrementNotificationStateOccurrence(
 	ctx context.Context,
 	dedupKey string,
@@ -153,6 +153,7 @@ func (s *Store) IncrementNotificationStateOccurrence(
 		fields := map[string]any{
 			"occurrence_count": gorm.Expr("occurrence_count + ?", delta),
 			"summary":          summary,
+			"acknowledged_at":  gorm.Expr("CASE WHEN last_occurred_at < ? THEN NULL ELSE acknowledged_at END", occ),
 			"last_occurred_at": gorm.Expr("CASE WHEN last_occurred_at < ? THEN ? ELSE last_occurred_at END", occ, occ),
 			"updated_at":       ut,
 		}
@@ -189,7 +190,7 @@ func (s *Store) IncrementNotificationStateOccurrence(
 }
 
 // UpdateNotificationStateObservation updates observed count, title, summary, and last_occurred_at
-// on an active alert without ever overwriting acknowledged_at, first_triggered_at, or last_notified_at.
+// on an active alert, clearing acknowledged_at when a newer occurrence arrives while preserving first_triggered_at and last_notified_at.
 func (s *Store) UpdateNotificationStateObservation(
 	ctx context.Context,
 	dedupKey string,
@@ -209,6 +210,7 @@ func (s *Store) UpdateNotificationStateObservation(
 		"title":            title,
 		"summary":          summary,
 		"occurrence_count": occurrenceCount,
+		"acknowledged_at":  gorm.Expr("CASE WHEN last_occurred_at < ? THEN NULL ELSE acknowledged_at END", occ),
 		"last_occurred_at": gorm.Expr("CASE WHEN last_occurred_at < ? THEN ? ELSE last_occurred_at END", occ, occ),
 		"updated_at":       ut,
 	}

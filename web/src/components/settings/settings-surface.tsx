@@ -53,13 +53,13 @@ type Group = { id: string; label: () => string; icon: LucideIcon; children: [Set
 type Entry = Group | { leaf: SettingsLeaf; icon: LucideIcon };
 const entries: Entry[] = [
   { leaf: "general", icon: SlidersHorizontal },
-  { id: "alerts-notifications", label: () => shellText("ShellAlertsNotifications"), icon: Bell, children: ["alerts", "notifications"] },
   { id: "network", label: () => shellText("ShellNetwork"), icon: Globe, children: ["gateway", "apikeys", "remotes", "webhooks"] },
   { leaf: "channels", icon: Cable },
   { leaf: "storage", icon: HardDrive },
   { leaf: "models", icon: Boxes },
   { id: "tools-skills", label: () => shellText("ShellToolsSkills"), icon: Wrench, children: ["tools", "mcp", "skills"] },
   { id: "plugins", label: () => pt("Title"), icon: Puzzle, children: ["plugins-installed", "plugins-discover", "plugins-settings"] },
+  { id: "alerts-notifications", label: () => shellText("ShellAlertsNotifications"), icon: Bell, children: ["alerts", "notifications"] },
   { leaf: "about", icon: Info },
 ];
 

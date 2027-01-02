@@ -845,11 +845,11 @@ func TestOutboxFailuresR3AndR6AndAckPreservationAndAntiRecursion(t *testing.T) {
 		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: obThird.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
 		svc.FlushOutboxWindow(ctx)
 		if ev.count(event.SystemNotificationDesktop) != 2 {
-			t.Fatalf("acked outbox_failed must not re-notify on new failure: %d", ev.count(event.SystemNotificationDesktop))
+			t.Fatalf("new failure within 24h cooldown must not re-notify immediately: %d", ev.count(event.SystemNotificationDesktop))
 		}
 		h, _ = svc.Alerts(ctx)
-		if h.Items[0].AcknowledgedAt == nil || h.Items[0].OccurrenceCount != 3 || !h.Items[0].LastOccurredAt.After(*h.Items[0].AcknowledgedAt) {
-			t.Fatalf("acked alert must stay acked while updating occurrenceCount & lastOccurredAt: %+v", h.Items[0])
+		if h.Items[0].AcknowledgedAt != nil || h.Items[0].OccurrenceCount != 3 || h.UnacknowledgedCount != 1 {
+			t.Fatalf("newer failure must clear acknowledged_at and increment occurrenceCount: %+v", h.Items[0])
 		}
 
 		ev.reset()
@@ -1609,11 +1609,11 @@ func TestOutboxWindowArrivalBoundaryWithClearAndAck(t *testing.T) {
 		clk.Advance(29 * time.Second)
 		svc.FlushOutboxWindow(ctx)
 		snap, _ := svc.Alerts(ctx)
-		if snap.ActiveCount != 1 || snap.Items[0].OccurrenceCount != 2 || snap.Items[0].AcknowledgedAt == nil {
-			t.Fatalf("after pre-ack flush alerts = %+v", snap)
+		if snap.ActiveCount != 1 || snap.Items[0].OccurrenceCount != 2 || snap.Items[0].AcknowledgedAt != nil {
+			t.Fatalf("after flush of newer failure alerts = %+v, want occurrenceCount=2 and acknowledgedAt cleared", snap)
 		}
-		if snap.Items[0].LastOccurredAt.After(*snap.Items[0].AcknowledgedAt) {
-			t.Fatalf("pre-ack failure stamped lastOccurredAt (%v) after acknowledgedAt (%v)", snap.Items[0].LastOccurredAt, *snap.Items[0].AcknowledgedAt)
+		if snap.Items[0].LastOccurredAt.After(*acked.AcknowledgedAt) {
+			t.Fatalf("pre-ack failure stamped lastOccurredAt (%v) after acknowledgedAt (%v)", snap.Items[0].LastOccurredAt, *acked.AcknowledgedAt)
 		}
 	})
 }
@@ -1665,11 +1665,8 @@ func TestOutboxFlushDoesNotOverwriteConcurrentAck(t *testing.T) {
 			}
 
 			snap, err := svc.Alerts(ctx)
-			if err != nil || snap.ActiveCount != 1 || snap.UnacknowledgedCount != 0 {
-				t.Fatalf("iter %d alerts = (%+v, %v), want active=1 unacked=0", i, snap, err)
-			}
-			if snap.Items[0].OccurrenceCount != i+2 || snap.Items[0].AcknowledgedAt == nil {
-				t.Fatalf("iter %d expected occurrenceCount=%d with preserved acknowledgedAt, got %+v", i, i+2, snap.Items[0])
+			if err != nil || snap.ActiveCount != 1 || snap.Items[0].OccurrenceCount != i+2 {
+				t.Fatalf("iter %d expected occurrenceCount=%d, got (%+v, %v)", i, i+2, snap, err)
 			}
 		}
 	})
@@ -1890,8 +1887,8 @@ func TestAutomationConsecutiveFailuresUncappedAboveFifty(t *testing.T) {
 			addRun("failed")
 		}
 		snap, _ := svc.Alerts(ctx)
-		if snap.ActiveCount != 1 || snap.Items[0].OccurrenceCount != 51 || snap.Items[0].AcknowledgedAt == nil {
-			t.Fatalf("after 51 failures alerts = %+v, want occurrenceCount=51 and acknowledgedAt preserved", snap)
+		if snap.ActiveCount != 1 || snap.Items[0].OccurrenceCount != 51 || snap.Items[0].AcknowledgedAt != nil {
+			t.Fatalf("after 51 failures alerts = %+v, want occurrenceCount=51 and acknowledgedAt cleared", snap)
 		}
 
 		addRun("succeeded")
@@ -1956,11 +1953,11 @@ func TestOutboxPendingRetryPreservesAckThroughSweepAndMultiHopRetry(t *testing.T
 		svc.FlushAlertBurst(ctx)
 
 		snap, _ = svc.Alerts(ctx)
-		if snap.ActiveCount != 1 || snap.UnacknowledgedCount != 0 || snap.Items[0].OccurrenceCount != 2 {
-			t.Fatalf("failed retry must keep alert ACKed with occurrenceCount=2, got %+v", snap)
+		if snap.ActiveCount != 1 || snap.UnacknowledgedCount != 1 || snap.Items[0].OccurrenceCount != 2 {
+			t.Fatalf("failed retry must reopen alert as unseen with occurrenceCount=2, got %+v", snap)
 		}
 		if ev.count(event.SystemAlert) != 0 {
-			t.Fatalf("failed retry re-notified ACKed admin: system.alert=%d, want 0", ev.count(event.SystemAlert))
+			t.Fatalf("failed retry within 24h cooldown re-notified: system.alert=%d, want 0", ev.count(event.SystemAlert))
 		}
 
 		retry2, created2, err := store.RetryOutbox(ctx, retry1.ID)

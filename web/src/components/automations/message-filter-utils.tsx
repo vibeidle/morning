@@ -229,7 +229,7 @@ export function filterTargetHint(target: SingleFilterTarget): string {
     case "direct":
       return automationsText.filterTargetDirectHint;
     case "either":
-      return automationsText.filterTargetEitherHint;
+      return "";
     case "at_and_direct":
       return automationsText.filterTargetAtAndDirectHint;
   }

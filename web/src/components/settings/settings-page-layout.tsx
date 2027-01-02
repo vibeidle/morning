@@ -1,5 +1,6 @@
 import type { FormEvent, ReactNode } from "react";
 import { PageHeader, type Action, type BreadcrumbSegment } from "@/components/layout/page";
+import { Button } from "@/components/ui/button";
 import { DirtyLeaveDialog, type useDirtyLeaveGuard } from "@/components/ui/dirty-leave-guard";
 import { cn } from "@/lib/utils";
 
@@ -308,6 +309,143 @@ export function SettingsDedicatedFormPage({
           open={leaveGuard.open}
           title={discardTitle}
           description={discardDescription}
+          confirmLabel={discardConfirmLabel}
+          cancelLabel={discardCancelLabel}
+          onConfirmLeave={leaveGuard.confirmLeave}
+          onStay={leaveGuard.stay}
+        />
+      )}
+    </SettingsPageShell>
+  );
+}
+
+/**
+ * SettingsLoadErrorCard renders a compact single-row load failure card matching
+ * the >=52px list row geometry with a trailing Retry button.
+ */
+export function SettingsLoadErrorCard({
+  title,
+  reason,
+  retryLabel,
+  onRetry,
+  dataAttr,
+}: {
+  title: ReactNode;
+  reason: ReactNode;
+  retryLabel: string;
+  onRetry: () => void;
+  dataAttr?: Record<string, string>;
+}) {
+  return (
+    <div
+      role="alert"
+      {...dataAttr}
+      className="flex min-h-[52px] items-center gap-3 rounded-card border border-border-subtle bg-card px-3.5 py-2"
+    >
+      <div className="grid min-w-0 flex-1 gap-0.5">
+        <span className="text-sm font-medium text-foreground">{title}</span>
+        <span className="text-xs text-muted-foreground wrap-anywhere">{reason}</span>
+      </div>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+        {retryLabel}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * SettingsConditionalSavePage provides the shared Alerts/Notifications layout where the
+ * sticky save footer sits at the end of the scrollable body (outside <form>, submitting via
+ * form={formId}) and appears only while dirty, saving, or showing a save error.
+ */
+export function SettingsConditionalSavePage({
+  title,
+  formId,
+  showFooter,
+  isSaving,
+  saveError,
+  unsavedLabel,
+  cancelLabel,
+  saveLabel,
+  onCancel,
+  leaveGuard,
+  discardTitle,
+  discardConfirmLabel,
+  discardCancelLabel,
+  children,
+}: {
+  title: string;
+  formId: string;
+  showFooter: boolean;
+  isSaving: boolean;
+  saveError?: string;
+  unsavedLabel: string;
+  cancelLabel: string;
+  saveLabel: string;
+  onCancel: () => void;
+  leaveGuard?: LeaveGuardController;
+  discardTitle?: string;
+  discardConfirmLabel?: string;
+  discardCancelLabel?: string;
+  children: ReactNode;
+}) {
+  return (
+    <SettingsPageShell>
+      <PageHeader title={title} />
+
+      <SettingsPageContent
+        className="scroll-pb-16"
+        bodyClassName={cn(
+          "min-h-full grid-rows-[1fr]",
+          showFooter ? "pb-0 docked:pb-0" : "pb-20 docked:pb-20",
+        )}
+      >
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-6">
+          {children}
+        </div>
+        {showFooter && (
+          <SettingsStickyFooter
+            className="-mx-4 docked:-mx-6"
+            left={
+              saveError ? (
+                <span role="alert" className="text-destructive wrap-anywhere">
+                  {saveError}
+                </span>
+              ) : (
+                <span role="status" className="text-foreground">
+                  {unsavedLabel}
+                </span>
+              )
+            }
+            actions={
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isSaving}
+                  onClick={onCancel}
+                >
+                  {cancelLabel}
+                </Button>
+                <Button
+                  type="submit"
+                  form={formId}
+                  loading={isSaving}
+                  disabled={isSaving}
+                >
+                  {saveLabel}
+                </Button>
+              </>
+            }
+          />
+        )}
+      </SettingsPageContent>
+
+      {leaveGuard && (
+        <DirtyLeaveDialog
+          open={leaveGuard.open}
+          title={discardTitle}
+          description=""
           confirmLabel={discardConfirmLabel}
           cancelLabel={discardCancelLabel}
           onConfirmLeave={leaveGuard.confirmLeave}

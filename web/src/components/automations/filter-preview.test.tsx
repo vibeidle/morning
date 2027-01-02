@@ -266,8 +266,11 @@ it("opens HistoryPreviewDrawer, shows 4 caveats in order, detects stale edits, e
   expect(noteTexts).toHaveLength(4);
   expect(noteTexts[0]).toContain("当前规则已停用");
   expect(noteTexts[1]).toContain("Acme 客服 L2");
-  expect(noteTexts[2]).toContain("正文过滤后通常更少");
+  expect(noteTexts[2]).toBe("实际触发数可能更少");
   expect(noteTexts[3]).toContain("3 条消息的会话类型未知");
+  expect(within(drawer).getByText("仅包含最近 500 条")).toBeTruthy();
+  expect(screen.queryByText(/不调用模型/)).toBeNull();
+  expect(screen.queryByText(/用近期已记录的消息元数据估算/)).toBeNull();
 
   expect(within(drawer).getByText(automationsText.previewHistoryUnknownTypeBadge)).toBeTruthy();
 

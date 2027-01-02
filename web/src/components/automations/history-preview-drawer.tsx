@@ -311,14 +311,11 @@ export function HistoryPreviewDrawer({
                     ? `${formatRangeTimestamp(result.oldestTime, zh)} – ${formatRangeTimestamp(result.newestTime, zh)}`
                     : ""}
                 </p>
-                <p className="text-xs text-muted-foreground tabular">
-                  {formatMessage(
-                    result.truncated
-                      ? automationsText.previewHistoryRangeTruncated
-                      : automationsText.previewHistoryRangeComplete,
-                    { limit: SCAN_LIMIT },
-                  )}
-                </p>
+                {result.truncated && (
+                  <p className="text-xs text-muted-foreground tabular">
+                    {formatMessage(automationsText.previewHistoryRangeTruncated, { limit: SCAN_LIMIT })}
+                  </p>
+                )}
               </div>
 
               {stale && (

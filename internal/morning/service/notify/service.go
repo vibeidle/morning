@@ -378,11 +378,12 @@ func (s *Service) UpdateAlertConfig(ctx context.Context, cfg model.NotificationA
 		return model.NotificationAlertConfig{}, err
 	}
 
-	s.reconcileAutomationFailuresForConfigLocked(ctx, cfg.AutomationFailures.Threshold)
+	postCtx := context.WithoutCancel(ctx)
+	s.reconcileAutomationFailuresForConfigLocked(postCtx, cfg.AutomationFailures.Threshold)
 
 	var enqueueKeys []string
-	if states, listErr := s.store.ListNotificationStates(ctx); listErr != nil {
-		xlog.WithError(zerolog.Ctx(ctx).Warn(), listErr).Msg("Failed to list notification states after alert config update")
+	if states, listErr := s.store.ListNotificationStates(postCtx); listErr != nil {
+		xlog.WithError(zerolog.Ctx(postCtx).Warn(), listErr).Msg("Failed to list notification states after alert config update")
 	} else {
 		for _, st := range states {
 			if cfg.KindEnabled(st.Kind) && st.AcknowledgedAt == nil && st.LastNotifiedAt == nil {
@@ -393,9 +394,9 @@ func (s *Service) UpdateAlertConfig(ctx context.Context, cfg model.NotificationA
 	s.rulesMu.Unlock()
 
 	if len(enqueueKeys) > 0 {
-		s.enqueueAlertBurstBatch(ctx, enqueueKeys)
+		s.enqueueAlertBurstBatch(postCtx, enqueueKeys)
 	}
-	s.publishHealth(ctx)
+	s.publishHealth(postCtx)
 	return cfg, nil
 }
 
@@ -607,7 +608,7 @@ func (s *Service) Clear(ctx context.Context, dedupKey string) (bool, error) {
 		return false, err
 	}
 	if st.Kind == model.NotificationKindChannelOffline {
-		return false, errors.ErrInvalidArgument.New("Ongoing channel offline alerts cannot be cleared; acknowledge the alert instead.")
+		return false, errors.ErrInvalidArgument.New("Ongoing channel offline alerts cannot be cleared.")
 	}
 	now := s.now()
 	switch st.Kind {

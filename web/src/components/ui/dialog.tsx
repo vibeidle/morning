@@ -85,10 +85,16 @@ export function ConfirmDialog({
       {trigger && <AlertPrimitive.Trigger asChild>{trigger}</AlertPrimitive.Trigger>}
       <AlertPrimitive.Portal>
         <AlertPrimitive.Overlay className={overlay} />
-        <AlertPrimitive.Content className={cn(panel, "max-w-md")} onCloseAutoFocus={onCloseAutoFocus}>
+        <AlertPrimitive.Content
+          className={cn(panel, "max-w-md")}
+          {...(description === "" ? { "aria-describedby": undefined } : {})}
+          onCloseAutoFocus={onCloseAutoFocus}
+        >
           <div className="grid gap-1.5">
             <AlertPrimitive.Title className="text-base font-semibold wrap-anywhere">{title}</AlertPrimitive.Title>
-            <AlertPrimitive.Description className="text-sm text-muted-foreground">{description ?? shared.deleteCannotUndo}</AlertPrimitive.Description>
+            {description !== "" && (
+              <AlertPrimitive.Description className="text-sm text-muted-foreground">{description ?? shared.deleteCannotUndo}</AlertPrimitive.Description>
+            )}
           </div>
           {error && <p role="alert" className="text-sm text-destructive whitespace-pre-wrap wrap-anywhere">{error}</p>}
           <DialogFooter>

@@ -22,21 +22,7 @@ export function formatAlertTimestamp(iso?: string, nowMs = Date.now()): string {
 }
 
 export function formatDeliveryTimestamp(iso?: string, nowMs = Date.now()): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const now = new Date(nowMs);
-  const sameDay =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-  const hhmmss = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-  if (sameDay) return hhmmss;
-  if (getLocale() === "zh-Hans") {
-    return `${d.getMonth() + 1}月${d.getDate()}日 ${hhmmss}`;
-  }
-  const monthDay = d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  return `${monthDay} ${hhmmss}`;
+  return formatAlertTimestamp(iso, nowMs);
 }
 
 export function formatDurationSince(iso?: string, nowMs = Date.now()): string {
@@ -53,18 +39,36 @@ export function formatDurationSince(iso?: string, nowMs = Date.now()): string {
   return formatMessage(nt("metaForDays"), { days, hours: remHours });
 }
 
-export function formatAlertTitle(item: Pick<NotificationAlertResp, "kind" | "sourceName" | "sourceID" | "occurrenceCount" | "title">): string {
+export function sortAlertsStable(items: readonly NotificationAlertResp[]): NotificationAlertResp[] {
+  return [...items].sort((a, b) => {
+    const ta = Date.parse(a.firstTriggeredAt || "") || 0;
+    const tb = Date.parse(b.firstTriggeredAt || "") || 0;
+    if (tb !== ta) return tb - ta;
+    return (a.dedupKey || "").localeCompare(b.dedupKey || "");
+  });
+}
+
+export function formatAlertTitle(
+  item: Pick<NotificationAlertResp, "kind" | "sourceName" | "sourceID" | "occurrenceCount" | "title">,
+): string {
   const name = item.sourceName || item.sourceID || "";
   const count = Math.max(1, item.occurrenceCount ?? 1);
   switch (item.kind) {
     case "channel_offline":
       return formatMessage(nt("alertTitleChannelOffline"), { name });
     case "automation_failures":
-      return formatMessage(nt("alertTitleAutomationFailures"), { name, count });
-    case "outbox_failed":
       return count === 1
-        ? nt("alertTitleOutboxFailedOne")
-        : formatMessage(nt("alertTitleOutboxFailedMany"), { count });
+        ? formatMessage(nt("alertTitleAutomationFailuresOne"), { name })
+        : formatMessage(nt("alertTitleAutomationFailuresMany"), { name, count });
+    case "outbox_failed":
+      if (name) {
+        return count === 1
+          ? formatMessage(nt("alertTitleOutboxFailedChannelOne"), { name })
+          : formatMessage(nt("alertTitleOutboxFailedChannelMany"), { name, count });
+      }
+      return count === 1
+        ? nt("alertTitleOutboxFailedGlobalOne")
+        : formatMessage(nt("alertTitleOutboxFailedGlobalMany"), { count });
     case "webhook_drop":
       return count === 1
         ? formatMessage(nt("alertTitleWebhookDropOne"), { name })
@@ -74,113 +78,25 @@ export function formatAlertTitle(item: Pick<NotificationAlertResp, "kind" | "sou
   }
 }
 
-export function formatFaultDomainLabel(item: Pick<NotificationAlertResp, "faultDomain" | "sourceName" | "sourceID">): string {
-  const domain = item.faultDomain || "";
-  const name = item.sourceName || item.sourceID || "";
-  if (domain.startsWith("channel:")) {
-    return formatMessage(nt("domainChannel"), { name });
-  }
-  if (domain.startsWith("automation:")) {
-    return formatMessage(nt("domainRule"), { name });
-  }
-  if (domain.startsWith("webhook:")) {
-    return formatMessage(nt("domainWebhook"), { name });
-  }
-  return nt("domainOutboxGlobal");
-}
-
-export function formatAlertBaseFact(item: NotificationAlertResp, nowMs = Date.now()): string {
+export function formatAlertMeta(item: NotificationAlertResp, nowMs = Date.now()): string {
   switch (item.kind) {
     case "channel_offline":
       return formatDurationSince(item.firstTriggeredAt, nowMs);
-    case "automation_failures": {
-      const t = formatAlertTimestamp(item.lastOccurredAt || item.firstTriggeredAt, nowMs);
-      return t ? formatMessage(nt("metaLastFailure"), { time: t }) : "";
-    }
-    case "outbox_failed": {
-      const t = formatAlertTimestamp(item.firstTriggeredAt, nowMs);
-      return t ? formatMessage(nt("metaFirst"), { time: t }) : "";
-    }
+    case "automation_failures":
+    case "outbox_failed":
     case "webhook_drop": {
       const t = formatAlertTimestamp(item.lastOccurredAt || item.firstTriggeredAt, nowMs);
-      return t ? formatMessage(nt("metaLastDrop"), { time: t }) : "";
+      return t ? formatMessage(nt("metaLastAt"), { time: t }) : "";
     }
     default:
       return item.summary || "";
   }
 }
 
-export function hasNewOccurrenceAfterAck(item: NotificationAlertResp): boolean {
-  if (!item.acknowledgedAt || !item.lastOccurredAt) return false;
-  const ackTs = Date.parse(item.acknowledgedAt);
-  const occTs = Date.parse(item.lastOccurredAt);
-  return Number.isFinite(ackTs) && Number.isFinite(occTs) && occTs > ackTs;
-}
-
-export function formatAlertFacts(item: NotificationAlertResp, nowMs = Date.now()): string {
-  const acked = Boolean(item.acknowledgedAt);
-  if (acked && hasNewOccurrenceAfterAck(item)) {
-    const ackTime = formatAlertTimestamp(item.acknowledgedAt, nowMs);
-    const lastTime = formatAlertTimestamp(item.lastOccurredAt, nowMs);
-    return [
-      formatMessage(nt("metaAcknowledged"), { time: ackTime }),
-      formatMessage(nt("metaNewFailuresSince"), { time: lastTime }),
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  }
-
-  const parts: string[] = [];
-  const baseFact = formatAlertBaseFact(item, nowMs);
-  if (baseFact) parts.push(baseFact);
-
-  if (acked) {
-    parts.push(formatMessage(nt("metaAcknowledged"), { time: formatAlertTimestamp(item.acknowledgedAt, nowMs) }));
-    parts.push(nt("metaNoMoreReminders"));
-  } else if (item.lastNotifiedAt) {
-    parts.push(formatMessage(nt("metaLastAlert"), { time: formatAlertTimestamp(item.lastNotifiedAt, nowMs) }));
-  }
-  return parts.join(" · ");
-}
-
-export function formatAlertPopoverSubtitle(item: NotificationAlertResp, nowMs = Date.now()): string {
-  const parts: string[] = [];
-  if (item.acknowledgedAt) {
-    parts.push(formatMessage(nt("metaAcknowledged"), { time: formatAlertTimestamp(item.acknowledgedAt, nowMs) }));
-  } else {
-    const baseFact = formatAlertBaseFact(item, nowMs);
-    if (baseFact) parts.push(baseFact);
-  }
-  const sup = item.suppressedCount ?? 0;
-  if (sup > 0) {
-    parts.push(
-      sup === 1
-        ? nt("suppressedShortOne")
-        : formatMessage(nt("suppressedShortMany"), { count: sup }),
-    );
-  }
-  return parts.join(" · ");
-}
-
-export function formatSuppressedOutboxText(count: number): string {
+export function formatOfflineFailedText(count: number): string {
   return count === 1
-    ? nt("suppressedOutboxOne")
-    : formatMessage(nt("suppressedOutboxMany"), { count });
-}
-
-export function actionLabelForAlert(kind?: string): string {
-  switch (kind) {
-    case "channel_offline":
-      return nt("actionViewChannel");
-    case "automation_failures":
-      return nt("actionViewRule");
-    case "outbox_failed":
-      return nt("actionViewOutbox");
-    case "webhook_drop":
-      return nt("actionViewWebhook");
-    default:
-      return nt("actionViewDetails");
-  }
+    ? nt("offlineFailedOne")
+    : formatMessage(nt("offlineFailedMany"), { count });
 }
 
 export function clearTipForAlert(kind?: string, automationThreshold?: number): string {
@@ -235,7 +151,10 @@ export function formatDeliveryTitle(item: NotificationDeliveryResp): string {
   }
   if (item.category === "ops") {
     if (item.alertEventType === "digest") {
-      return formatMessage(nt("deliveryTitleDigest"), { count: Math.max(1, item.itemCount ?? 1) });
+      const count = Math.max(1, item.itemCount ?? 1);
+      return count === 1
+        ? nt("deliveryTitleDigestOne")
+        : formatMessage(nt("deliveryTitleDigestMany"), { count });
     }
     const name = item.sourceName || "";
     if (item.alertEventType === "resolved") {

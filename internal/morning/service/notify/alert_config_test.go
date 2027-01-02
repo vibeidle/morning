@@ -3,6 +3,7 @@ package notify_test
 import (
 	"context"
 	"encoding/json/v2"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -864,6 +865,142 @@ func TestAlertConfigDisableWhileSweepInIsOnline(t *testing.T) {
 		}
 		if payload.Kind != model.NotificationKindWebhookDrop {
 			t.Fatalf("mixed Sweep emitted kind=%q (alertEventType=%q), want webhook_drop single alert", payload.Kind, payload.AlertEventType)
+		}
+	})
+}
+
+// TestAlertConfigUpdateCompletesRecalculationAfterCallerCancel verifies N1: once alert_config is persisted,
+// automation recalculation and health publication complete even if the caller context cancels immediately.
+func TestAlertConfigUpdateCompletesRecalculationAfterCallerCancel(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		t0 := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+		clk := newFakeClock(t0)
+		ev := &fakeEvents{}
+
+		reqCtx, cancelReq := context.WithCancel(ctx)
+		defer cancelReq()
+		var armCancel atomic.Bool
+		wrappedClock := func() time.Time {
+			if armCancel.CompareAndSwap(true, false) {
+				cancelReq()
+			}
+			return clk.Now()
+		}
+
+		svc := notify.New(store, ev, notify.Options{
+			Clock:         wrappedClock,
+			BurstWindow:   15 * time.Second,
+			DisableTimers: true,
+		})
+
+		auto1 := createTestAutomationForAlert(t, store, "Rule N1 First", true, "", clk.Now())
+		auto2 := createTestAutomationForAlert(t, store, "Rule N1 Second", true, "", clk.Now())
+		for range 4 {
+			addTestAutomationRun(t, store, clk, auto1, "failed")
+			addTestAutomationRun(t, store, clk, auto2, "failed")
+		}
+
+		cfg := model.DefaultNotificationAlertConfig()
+		cfg.AutomationFailures.Threshold = 5
+		if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
+			t.Fatalf("seed threshold=5: %v", err)
+		}
+		if snap, _ := svc.Alerts(ctx); snap.ActiveCount != 0 {
+			t.Fatalf("expected 0 alerts at threshold=5, got %+v", snap)
+		}
+		ev.reset()
+
+		armCancel.Store(true)
+		cfg.AutomationFailures.Threshold = 3
+		if _, err := svc.UpdateAlertConfig(reqCtx, cfg); err != nil {
+			t.Fatalf("UpdateAlertConfig(threshold=3): %v", err)
+		}
+
+		snap, err := svc.Alerts(ctx)
+		if err != nil || snap.ActiveCount != 2 {
+			t.Fatalf("both rules must be recalculated after caller cancel, got (%+v, %v)", snap, err)
+		}
+		if ev.count(event.SystemNotificationHealth) == 0 {
+			t.Fatalf("expected system.notification_health published after caller cancel")
+		}
+	})
+}
+
+// TestAlertConfigB6NewFailureReopensSeenAlertAndResumesCooldownReminder verifies B-6 end-to-end:
+// a seen automation/outbox alert becomes unseen again on a newer failure and reminds after cooldown,
+// while suppressed outbox failures during channel_offline keep the offline alert seen.
+func TestAlertConfigB6NewFailureReopensSeenAlertAndResumesCooldownReminder(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		ctx := t.Context()
+		t0 := time.Date(2027, 1, 2, 13, 0, 0, 0, time.UTC)
+		clk := newFakeClock(t0)
+		ev := &fakeEvents{}
+		svc := notify.New(store, ev, notify.Options{
+			Clock:         clk.Now,
+			BurstWindow:   15 * time.Second,
+			DisableTimers: true,
+		})
+
+		auto := createTestAutomationForAlert(t, store, "Rule B6 E2E", true, "", clk.Now())
+		for range 3 {
+			rid := addTestAutomationRun(t, store, clk, auto, "failed")
+			svc.HandleEvent(ctx, event.Event{Type: event.RunFinished, Data: mustJSON(t, model.RunFinished{RunID: rid, AutomationID: string(auto.ID), Status: "failed"})})
+		}
+		clk.Advance(15 * time.Second)
+		svc.FlushAlertBurst(ctx)
+		autoKey := "ops:automation_failures:" + string(auto.ID)
+		if _, err := svc.Ack(ctx, autoKey, true); err != nil {
+			t.Fatalf("Ack(auto): %v", err)
+		}
+		if snap, _ := svc.Alerts(ctx); snap.UnacknowledgedCount != 0 {
+			t.Fatalf("expected unacked=0 after Ack, got %+v", snap)
+		}
+		ev.reset()
+
+		clk.Advance(5 * time.Minute)
+		rid4 := addTestAutomationRun(t, store, clk, auto, "failed")
+		svc.HandleEvent(ctx, event.Event{Type: event.RunFinished, Data: mustJSON(t, model.RunFinished{RunID: rid4, AutomationID: string(auto.ID), Status: "failed"})})
+		if snap, _ := svc.Alerts(ctx); snap.UnacknowledgedCount != 1 || snap.Items[0].AcknowledgedAt != nil {
+			t.Fatalf("newer automation failure must clear acknowledged_at: %+v", snap)
+		}
+		if ev.count(event.SystemAlert) != 0 {
+			t.Fatalf("cooldown must suppress immediate reminder: %d", ev.count(event.SystemAlert))
+		}
+
+		clk.Advance(24 * time.Hour)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep(+24h): %v", err)
+		}
+		if ev.count(event.SystemAlert) != 1 {
+			t.Fatalf("Sweep after 24h cooldown on newly unseen alert emitted %d alerts, want 1", ev.count(event.SystemAlert))
+		}
+
+		ch := createTestChannel(t, store, "Offline B6", "telegram")
+		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(ch.ID)})
+		clk.Advance(15 * time.Second)
+		svc.FlushAlertBurst(ctx)
+		offKey := "ops:channel_offline:" + string(ch.ID)
+		if _, err := svc.Ack(ctx, offKey, true); err != nil {
+			t.Fatalf("Ack(offline): %v", err)
+		}
+		if _, err := svc.Clear(ctx, offKey); !errors.Is(err, errors.ErrInvalidArgument) {
+			t.Fatalf("Clear(channel_offline) err = %v, want ErrInvalidArgument", err)
+		} else if !strings.Contains(err.Error(), "Ongoing channel offline alerts cannot be cleared.") ||
+			strings.Contains(strings.ToLower(err.Error()), "acknowledge") {
+			t.Fatalf("Clear(channel_offline) error = %q, want clean message without acknowledge wording", err.Error())
+		}
+
+		clk.Advance(2 * time.Minute)
+		ob := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s1", Status: model.OutboxTargetStatusFailed, Error: "offline"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		snapOff, err := store.NotificationState(ctx, offKey)
+		if err != nil || snapOff.AcknowledgedAt == nil || snapOff.SuppressedCount != 1 {
+			t.Fatalf("suppressed outbox failure must keep channel_offline acknowledged: (%+v, %v)", snapOff, err)
 		}
 	})
 }

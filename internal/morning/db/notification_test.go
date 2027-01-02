@@ -201,6 +201,107 @@ func TestAckAllNotificationStatesExcludingKinds(t *testing.T) {
 	})
 }
 
+func TestNotificationStateNewOccurrenceClearsAckWhileSameTimestampAndSuppressedPreserveAck(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		t0 := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+		ackAt := t0.Add(5 * time.Minute)
+
+		autoKey := "ops:automation_failures:tsk_b6"
+		if _, created, err := store.CreateNotificationStateIfAbsent(ctx, model.NotificationState{
+			DedupKey:         autoKey,
+			FaultDomain:      "automation:tsk_b6",
+			Kind:             model.NotificationKindAutomationFailures,
+			SourceID:         "tsk_b6",
+			SourceName:       "Rule B6",
+			Title:            "Rule B6 failed 3 times in a row",
+			OccurrenceCount:  3,
+			FirstTriggeredAt: t0,
+			LastOccurredAt:   t0,
+			AcknowledgedAt:   &ackAt,
+			UpdatedAt:        ackAt,
+		}); err != nil || !created {
+			t.Fatalf("create auto state: (%v, %v)", created, err)
+		}
+
+		if ok, err := store.UpdateNotificationStateObservation(ctx, autoKey, "Rule B6", "Rule B6 failed 3 times in a row", "same time", 3, t0, t0.Add(6*time.Minute)); err != nil || !ok {
+			t.Fatalf("UpdateNotificationStateObservation(same time) = (%v, %v)", ok, err)
+		}
+		row, err := store.NotificationState(ctx, autoKey)
+		if err != nil || row.AcknowledgedAt == nil || !row.AcknowledgedAt.Equal(ackAt) {
+			t.Fatalf("same-timestamp observation must preserve acknowledged_at: (%+v, %v)", row, err)
+		}
+
+		if ok, err := store.UpdateNotificationStateObservation(ctx, autoKey, "Rule B6", "Rule B6 failed 3 times in a row", "older time", 3, t0.Add(-time.Minute), t0.Add(7*time.Minute)); err != nil || !ok {
+			t.Fatalf("UpdateNotificationStateObservation(older time) = (%v, %v)", ok, err)
+		}
+		row, err = store.NotificationState(ctx, autoKey)
+		if err != nil || row.AcknowledgedAt == nil || !row.AcknowledgedAt.Equal(ackAt) {
+			t.Fatalf("older-timestamp observation must preserve acknowledged_at: (%+v, %v)", row, err)
+		}
+
+		tNew := t0.Add(10 * time.Minute)
+		if ok, err := store.UpdateNotificationStateObservation(ctx, autoKey, "Rule B6", "Rule B6 failed 4 times in a row", "newer fail", 4, tNew, tNew); err != nil || !ok {
+			t.Fatalf("UpdateNotificationStateObservation(newer time) = (%v, %v)", ok, err)
+		}
+		row, err = store.NotificationState(ctx, autoKey)
+		if err != nil || row.AcknowledgedAt != nil || row.OccurrenceCount != 4 || !row.LastOccurredAt.Equal(tNew) {
+			t.Fatalf("newer observation must clear acknowledged_at and advance last_occurred_at: (%+v, %v)", row, err)
+		}
+
+		outboxKey := "ops:outbox_failed:ch_b6"
+		if _, created, err := store.CreateNotificationStateIfAbsent(ctx, model.NotificationState{
+			DedupKey:         outboxKey,
+			FaultDomain:      "channel:ch_b6",
+			Kind:             model.NotificationKindOutboxFailed,
+			SourceID:         "ch_b6",
+			SourceName:       "Slack B6",
+			Title:            "1 message failed to send",
+			OccurrenceCount:  1,
+			FirstTriggeredAt: t0,
+			LastOccurredAt:   t0,
+			AcknowledgedAt:   &ackAt,
+			UpdatedAt:        ackAt,
+		}); err != nil || !created {
+			t.Fatalf("create outbox state: (%v, %v)", created, err)
+		}
+
+		sameOutbox, found, err := store.IncrementNotificationStateOccurrence(ctx, outboxKey, 1, "Slack B6", nil, "same time", t0, t0.Add(6*time.Minute))
+		if err != nil || !found || sameOutbox.AcknowledgedAt == nil || !sameOutbox.AcknowledgedAt.Equal(ackAt) {
+			t.Fatalf("same-timestamp occurrence must preserve acknowledged_at: (%+v, %v, %v)", sameOutbox, found, err)
+		}
+
+		newerOutbox, found, err := store.IncrementNotificationStateOccurrence(ctx, outboxKey, 2, "Slack B6", nil, "newer fail", tNew, tNew)
+		if err != nil || !found || newerOutbox.AcknowledgedAt != nil || newerOutbox.OccurrenceCount != 4 || !newerOutbox.LastOccurredAt.Equal(tNew) {
+			t.Fatalf("newer occurrence must clear acknowledged_at: (%+v, %v, %v)", newerOutbox, found, err)
+		}
+
+		offlineKey := "ops:channel_offline:ch_b6"
+		if _, created, err := store.CreateNotificationStateIfAbsent(ctx, model.NotificationState{
+			DedupKey:         offlineKey,
+			FaultDomain:      "channel:ch_b6",
+			Kind:             model.NotificationKindChannelOffline,
+			SourceID:         "ch_b6",
+			SourceName:       "Slack B6",
+			Title:            "Slack B6 is offline",
+			OccurrenceCount:  1,
+			SuppressedCount:  0,
+			FirstTriggeredAt: t0,
+			LastOccurredAt:   t0,
+			AcknowledgedAt:   &ackAt,
+			UpdatedAt:        ackAt,
+		}); err != nil || !created {
+			t.Fatalf("create offline state: (%v, %v)", created, err)
+		}
+
+		supRow, found, err := store.IncrementNotificationStateSuppressed(ctx, offlineKey, 3, tNew)
+		if err != nil || !found || supRow.AcknowledgedAt == nil || !supRow.AcknowledgedAt.Equal(ackAt) || supRow.SuppressedCount != 3 {
+			t.Fatalf("IncrementNotificationStateSuppressed must preserve acknowledged_at and increment suppressed_count: (%+v, %v, %v)", supRow, found, err)
+		}
+	})
+}
+
 func TestNotificationDeliveriesBoundedAndPaginated(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {

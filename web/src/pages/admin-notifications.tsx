@@ -1,21 +1,19 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { ChevronRight } from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { PageHeader } from "@/components/layout/page";
 import { NotificationSessionSelect } from "@/components/notifications/notification-session-select";
 import {
+  SettingsConditionalSavePage,
   SettingsListCard,
-  SettingsPageContent,
-  SettingsPageShell,
-  SettingsStickyFooter,
+  SettingsListRow,
+  SettingsLoadErrorCard,
   SettingsSwitchRow,
 } from "@/components/settings/settings-page-layout";
 import { Button } from "@/components/ui/button";
-import { DirtyLeaveDialog, useDirtyLeaveGuard } from "@/components/ui/dirty-leave-guard";
-import { Badge, type Tone } from "@/components/ui/display";
-import { Field, FormRow, FormSection, Switch } from "@/components/ui/form";
+import { useDirtyLeaveGuard } from "@/components/ui/dirty-leave-guard";
+import { Badge, Skeleton } from "@/components/ui/display";
+import { Checkbox, FormSection, Switch } from "@/components/ui/form";
+import { Tip } from "@/components/ui/menu";
 import { errorMessage } from "@/lib/api";
 import {
   formatDeliveryTimestamp,
@@ -24,9 +22,10 @@ import {
 } from "@/lib/notification-format";
 import {
   cloneNotificationConfig,
-  DEFAULT_NOTIFICATION_CONFIG,
   fetchNotificationDeliveries,
   hasDesktopNotificationBridge,
+  isSameDesktopNotificationConfig,
+  isSameIMNotificationConfig,
   isSameNotificationConfig,
   notificationConfigQuery,
   notificationKeys,
@@ -34,45 +33,16 @@ import {
   sendNotificationTest,
   updateNotificationConfig,
   useNotificationHealthEvents,
+  useRestoreFocusWhenFooterCloses,
   type NotificationChannelKind,
   type NotificationConfigDTO,
   type NotificationSourceFilterDTO,
   type NotificationSourceKey,
 } from "@/lib/notifications";
+import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { nt } from "@/locales/notifications";
 import { useLocale } from "@/locales/runtime";
-
-function deliveryStatusBadge(status?: string): { label: string; tone: Tone } {
-  switch (status) {
-    case "dispatched":
-      return { label: nt("statusDispatched"), tone: "primary" };
-    case "pending":
-      return { label: nt("statusPending"), tone: "outline" };
-    case "sent":
-      return { label: nt("statusSent"), tone: "success" };
-    case "skipped":
-      return { label: nt("statusSkipped"), tone: "neutral" };
-    case "failed":
-    default:
-      return { label: nt("statusFailed"), tone: "danger" };
-  }
-}
-
-function deliveryCategoryLabel(category?: string): string {
-  switch (category) {
-    case "ops":
-      return nt("categoryOps");
-    case "attention":
-      return nt("categoryAttention");
-    case "custom":
-      return nt("categoryCustom");
-    case "test":
-      return nt("categoryTest");
-    default:
-      return category ?? "";
-  }
-}
 
 function deliveryChannelLabel(channel?: string): string {
   switch (channel) {
@@ -85,74 +55,149 @@ function deliveryChannelLabel(channel?: string): string {
   }
 }
 
-const SOURCE_ROWS: Array<{
+function DeliveryStatus({ status }: { status?: string }) {
+  switch (status) {
+    case "dispatched":
+    case "sent":
+      return (
+        <span data-status="" className="shrink-0 text-xs text-muted-foreground">
+          {nt("statusSent")}
+        </span>
+      );
+    case "pending":
+      return (
+        <span data-status="" className="shrink-0 text-xs text-muted-foreground">
+          {nt("statusSending")}
+        </span>
+      );
+    case "skipped":
+      return (
+        <Badge tone="neutral" className="shrink-0">
+          {nt("statusNotSent")}
+        </Badge>
+      );
+    case "failed":
+    default:
+      return (
+        <Badge tone="danger" className="shrink-0">
+          {nt("statusFailed")}
+        </Badge>
+      );
+  }
+}
+
+const SOURCE_OPTIONS: Array<{
   key: NotificationSourceKey;
   titleKey: "sourceOpsTitle" | "sourceAttentionTitle" | "sourceCustomTitle";
-  descKey: "sourceOpsDesc" | "sourceAttentionDesc" | "sourceCustomDesc";
 }> = [
-  { key: "ops", titleKey: "sourceOpsTitle", descKey: "sourceOpsDesc" },
-  { key: "attention", titleKey: "sourceAttentionTitle", descKey: "sourceAttentionDesc" },
-  { key: "custom", titleKey: "sourceCustomTitle", descKey: "sourceCustomDesc" },
+  { key: "ops", titleKey: "sourceOpsTitle" },
+  { key: "attention", titleKey: "sourceAttentionTitle" },
+  { key: "custom", titleKey: "sourceCustomTitle" },
 ];
 
-function SourceGroup({
+function SourceRow({
   consumerKey,
   consumerLabel,
-  noneMessage,
   sources,
   disabled,
   onToggle,
 }: {
   consumerKey: NotificationChannelKind;
   consumerLabel: string;
-  noneMessage: string;
   sources?: NotificationSourceFilterDTO;
   disabled: boolean;
   onToggle: (key: NotificationSourceKey, checked: boolean) => void;
 }) {
-  const allOff = !sources?.ops && !sources?.attention && !sources?.custom;
-  const labelID = `${consumerKey}-sources-label`;
   return (
     <div
-      role="group"
-      aria-labelledby={labelID}
       data-sources={consumerKey}
-      className="px-3.5 pt-3 pb-2"
+      role="group"
+      aria-label={nt("sourcesHeading")}
+      className="flex min-h-[52px] flex-wrap items-center justify-between gap-x-6 px-3.5 py-2"
     >
-      <div className="flex flex-wrap items-baseline gap-x-2 pb-1">
-        <span id={labelID} className="text-sm font-medium text-foreground">
-          {nt("sourcesHeading")}
-        </span>
-        {allOff && (
-          <span role="status" className="text-xs text-muted-foreground">
-            {noneMessage}
-          </span>
-        )}
+      <span className="text-sm text-foreground">{nt("sourcesHeading")}</span>
+      <div className="flex flex-wrap items-center gap-x-5">
+        {SOURCE_OPTIONS.map((opt) => {
+          const title = nt(opt.titleKey);
+          return (
+            <label
+              key={opt.key}
+              className="inline-flex min-h-8 items-center gap-2 text-sm text-foreground"
+            >
+              <Checkbox
+                aria-label={formatMessage(nt("consumerSwitchAria"), {
+                  consumer: consumerLabel,
+                  source: title,
+                })}
+                disabled={disabled}
+                checked={Boolean(sources?.[opt.key])}
+                onCheckedChange={(checked) => onToggle(opt.key, checked === true)}
+              />
+              {title}
+            </label>
+          );
+        })}
       </div>
-      {SOURCE_ROWS.map((row) => {
-        const title = nt(row.titleKey);
-        return (
-          <div
-            key={row.key}
-            data-source={row.key}
-            className="flex min-h-11 items-center justify-between gap-3 py-1"
-          >
-            <div className="grid min-w-0 flex-1 gap-0.5">
-              <span className="text-sm text-foreground">{title}</span>
-              <span className="text-xs text-muted-foreground">{nt(row.descKey)}</span>
-            </div>
-            <Switch
-              aria-label={formatMessage(nt("consumerSwitchAria"), {
-                consumer: consumerLabel,
-                source: title,
-              })}
-              disabled={disabled}
-              checked={Boolean(sources?.[row.key])}
-              onCheckedChange={(checked) => onToggle(row.key, checked)}
-            />
-          </div>
-        );
-      })}
+    </div>
+  );
+}
+
+function TestActionButton({
+  consumerLabel,
+  cardDirty,
+  isSaving,
+  isTesting,
+  anyTesting,
+  onTest,
+}: {
+  consumerLabel: string;
+  cardDirty: boolean;
+  isSaving: boolean;
+  isTesting: boolean;
+  anyTesting: boolean;
+  onTest: () => void;
+}) {
+  const [tipOpen, setTipOpen] = useState(false);
+  const blocked = cardDirty || isSaving || anyTesting;
+  const btn = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      loading={isTesting}
+      aria-disabled={blocked || undefined}
+      aria-label={formatMessage(nt("sendTestAria"), { consumer: consumerLabel })}
+      className={cn(
+        "mr-1 text-muted-foreground hover:text-foreground",
+        blocked && "opacity-50",
+      )}
+      onClick={() => {
+        if (blocked) return;
+        onTest();
+      }}
+    >
+      {nt("sendTest")}
+    </Button>
+  );
+
+  return (
+    <Tip
+      content={nt("testBlockedTip")}
+      open={cardDirty && tipOpen}
+      onOpenChange={(next) => setTipOpen(cardDirty && next)}
+    >
+      {btn}
+    </Tip>
+  );
+}
+
+function ConfigSkeletonRow({ wide }: { wide?: boolean }) {
+  return (
+    <div className="flex min-h-[52px] items-center justify-between gap-3 px-3.5 py-2">
+      <div className="grid flex-1 gap-1.5">
+        <Skeleton className={cn("h-3.5", wide ? "w-36" : "w-24")} />
+      </div>
+      <Skeleton className="h-5 w-9 rounded-full" />
     </div>
   );
 }
@@ -160,13 +205,14 @@ function SourceGroup({
 export default function AdminNotificationsPage() {
   useLocale();
   const queryClient = useQueryClient();
+  const formRef = useRef<HTMLFormElement>(null);
   const primarySelectRef = useRef<HTMLButtonElement>(null);
 
   const configQuery = useQuery(notificationConfigQuery());
   const deliveriesQuery = useInfiniteQuery({
     queryKey: notificationKeys.deliveries(),
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => fetchNotificationDeliveries(pageParam, 50),
+    queryFn: ({ pageParam }) => fetchNotificationDeliveries(pageParam, pageParam ? 20 : 5),
     getNextPageParam: (lastPage) =>
       lastPage.hasMore && lastPage.items && lastPage.items.length > 0
         ? lastPage.items[lastPage.items.length - 1]?.id
@@ -176,7 +222,6 @@ export default function AdminNotificationsPage() {
   useNotificationHealthEvents(true);
 
   const configReady = configQuery.data?.config !== undefined;
-
   const savedConfig = useMemo(
     () => cloneNotificationConfig(configQuery.data?.config),
     [configQuery.data?.config],
@@ -191,6 +236,10 @@ export default function AdminNotificationsPage() {
 
   const effectiveDraft = draft ?? savedConfig;
   const isDirty = configReady && draft !== null && !isSameNotificationConfig(draft, savedConfig);
+  const desktopDirty =
+    configReady && draft !== null && !isSameDesktopNotificationConfig(effectiveDraft, savedConfig);
+  const imDirty =
+    configReady && draft !== null && !isSameIMNotificationConfig(effectiveDraft, savedConfig);
 
   const leaveGuard = useDirtyLeaveGuard(isDirty);
 
@@ -213,7 +262,11 @@ export default function AdminNotificationsPage() {
 
   const saveMutation = useMutation({
     mutationFn: updateNotificationConfig,
-    onSuccess: (resp) => {
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: notificationKeys.config() });
+    },
+    onSuccess: async (resp) => {
+      await queryClient.cancelQueries({ queryKey: notificationKeys.config() });
       queryClient.setQueryData(notificationKeys.config(), resp);
       setDraft(null);
       setImPrimaryInvalid(false);
@@ -227,6 +280,9 @@ export default function AdminNotificationsPage() {
   });
 
   const isSaving = saveMutation.isPending;
+  const showFooter = configReady && (isDirty || isSaving || Boolean(saveErrorRaw));
+
+  useRestoreFocusWhenFooterCloses(showFooter, formRef);
 
   const updateDraft = (updater: (prev: NotificationConfigDTO) => NotificationConfigDTO) => {
     if (!configReady || isSaving) return;
@@ -236,7 +292,7 @@ export default function AdminNotificationsPage() {
 
   const handleSave = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!configReady || isSaving) return;
+    if (!configReady || isSaving || !isDirty) return;
     setSaveErrorRaw(undefined);
 
     const im = effectiveDraft.im;
@@ -267,18 +323,12 @@ export default function AdminNotificationsPage() {
     setImPrimaryInvalid(false);
     setImFallbackDuplicate(false);
     setSaveErrorRaw(undefined);
-  };
-
-  const handleReset = () => {
-    if (!configReady || isSaving) return;
-    setImPrimaryInvalid(false);
-    setImFallbackDuplicate(false);
-    setSaveErrorRaw(undefined);
-    setDraft(cloneNotificationConfig(DEFAULT_NOTIFICATION_CONFIG));
+    formRef.current?.focus();
   };
 
   const handleTest = async (channel: NotificationChannelKind) => {
-    if (!configReady || isDirty || isSaving || testingChannel !== null) return;
+    const cardDirty = channel === "desktop" ? desktopDirty : imDirty;
+    if (!configReady || cardDirty || isSaving || testingChannel !== null) return;
     setTestingChannel(channel);
     if (channel === "desktop") setDesktopDenied(false);
     try {
@@ -308,7 +358,7 @@ export default function AdminNotificationsPage() {
       } else if (res.status === "skipped") {
         toast.error(
           formatMessage(nt("testSkippedReason"), {
-            reason: humanizeDeliveryError(res.error) || nt("statusSkipped"),
+            reason: humanizeDeliveryError(res.error) || nt("statusNotSent"),
           }),
         );
       } else if (res.status === "pending") {
@@ -352,393 +402,310 @@ export default function AdminNotificationsPage() {
   const imEnabled = Boolean(imCfg?.enabled);
 
   return (
-    <SettingsPageShell>
-      <PageHeader title={nt("pageTitle")} />
-
-      <SettingsPageContent>
-        {!configReady && configQuery.isPending ? (
-          <div role="status" data-notifications-config-loading="">
-            <SettingsListCard>
-              <div className="flex min-h-[120px] items-center px-3.5 py-4 text-sm text-muted-foreground">
-                {nt("configLoading")}
-              </div>
-            </SettingsListCard>
-          </div>
-        ) : !configReady && configQuery.isError ? (
-          <div role="alert" data-notifications-config-error="">
-            <SettingsListCard>
-              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3 text-sm text-destructive">
-                <span>
-                  {formatMessage(nt("configLoadFailed"), { error: errorMessage(configQuery.error) })}
-                </span>
-                <Button variant="outline" size="sm" onClick={() => void configQuery.refetch()}>
-                  {nt("retry")}
-                </Button>
-              </div>
-            </SettingsListCard>
-          </div>
-        ) : (
-          <form
-            aria-label={nt("pageTitle")}
-            noValidate
-            onSubmit={handleSave}
-            className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-6"
+    <SettingsConditionalSavePage
+      title={nt("pageTitle")}
+      formId="notification-settings"
+      showFooter={showFooter}
+      isSaving={isSaving}
+      saveError={saveErrorRaw ? formatMessage(nt("saveFailed"), { error: saveErrorRaw }) : undefined}
+      unsavedLabel={nt("unsavedChanges")}
+      cancelLabel={nt("cancel")}
+      saveLabel={nt("save")}
+      onCancel={handleCancel}
+      leaveGuard={leaveGuard}
+      discardTitle={nt("discardTitle")}
+      discardConfirmLabel={nt("discardConfirm")}
+      discardCancelLabel={nt("discardCancel")}
+    >
+      {!configReady && configQuery.isPending ? (
+        <div
+          role="status"
+          aria-label={nt("configLoadingAria")}
+          data-notifications-config-loading=""
+          className="grid gap-4"
+        >
+          <SettingsListCard>
+            <ConfigSkeletonRow wide />
+            <ConfigSkeletonRow />
+            <ConfigSkeletonRow />
+          </SettingsListCard>
+          <SettingsListCard>
+            <ConfigSkeletonRow />
+          </SettingsListCard>
+        </div>
+      ) : !configReady && configQuery.isError ? (
+        <SettingsLoadErrorCard
+          title={nt("configLoadError")}
+          reason={errorMessage(configQuery.error)}
+          retryLabel={nt("retry")}
+          onRetry={() => void configQuery.refetch()}
+          dataAttr={{ "data-notifications-config-error": "" }}
+        />
+      ) : (
+        <form
+          id="notification-settings"
+          ref={formRef}
+          tabIndex={-1}
+          aria-label={nt("pageTitle")}
+          noValidate
+          onSubmit={handleSave}
+          className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 outline-none"
+        >
+          <div
+            data-consumer="desktop"
+            role="group"
+            aria-label={nt("desktopTitle")}
+            className="@container min-w-0"
           >
-            {configQuery.isError && (
-              <div
-                role="alert"
-                data-notifications-config-refetch-error=""
-                className="flex flex-wrap items-center justify-between gap-3 rounded-control bg-destructive-soft px-3 py-2 text-xs text-destructive"
-              >
-                <span>
-                  {formatMessage(nt("configLoadFailed"), { error: errorMessage(configQuery.error) })}
-                </span>
-                <Button variant="outline" size="sm" onClick={() => void configQuery.refetch()}>
-                  {nt("retry")}
-                </Button>
-              </div>
-            )}
-            {saveErrorRaw && (
-              <p
-                role="alert"
-                className="rounded-control bg-destructive-soft px-3 py-2 text-xs text-destructive"
-              >
-                {formatMessage(nt("saveFailedPrefix"), { error: saveErrorRaw })}
-              </p>
-            )}
+            <SettingsListCard>
+              <SettingsSwitchRow
+                title={nt("desktopTitle")}
+                description={
+                  desktopDenied ? (
+                    <span role="alert" className="text-destructive">
+                      {nt("desktopDeniedError")}
+                    </span>
+                  ) : undefined
+                }
+                control={
+                  <>
+                    {desktopEnabled && (
+                      <TestActionButton
+                        consumerLabel={nt("desktopTitle")}
+                        cardDirty={desktopDirty}
+                        isSaving={isSaving}
+                        isTesting={testingChannel === "desktop"}
+                        anyTesting={testingChannel !== null}
+                        onTest={() => void handleTest("desktop")}
+                      />
+                    )}
+                    <Switch
+                      aria-label={nt("desktopTitle")}
+                      disabled={isSaving}
+                      checked={desktopEnabled}
+                      onCheckedChange={(checked) => {
+                        setDesktopDenied(false);
+                        updateDraft((prev) => ({
+                          ...prev,
+                          desktop: { ...prev.desktop, enabled: checked },
+                        }));
+                      }}
+                    />
+                  </>
+                }
+              />
 
-            <FormSection
-              title={nt("desktopSectionTitle")}
-              description={nt("desktopSectionDesc")}
-              action={
-                isDirty && desktopEnabled ? (
-                  <span role="status" data-test-blocked="desktop" className="text-xs text-muted-foreground">
-                    {nt("saveToTestHint")}
-                  </span>
-                ) : undefined
-              }
-            >
-              <div data-consumer="desktop">
-                <SettingsListCard>
-                  <SettingsSwitchRow
-                    title={nt("desktopTitle")}
-                    description={
-                      desktopDenied ? (
-                        <span role="alert" className="text-destructive">
-                          {nt("desktopDeniedError")}
-                        </span>
-                      ) : (
-                        nt("desktopDescription")
-                      )
+              {desktopEnabled && (
+                <SourceRow
+                  consumerKey="desktop"
+                  consumerLabel={nt("desktopTitle")}
+                  sources={desktopCfg?.sources}
+                  disabled={isSaving}
+                  onToggle={(key, checked) =>
+                    updateDraft((prev) => ({
+                      ...prev,
+                      desktop: {
+                        ...prev.desktop,
+                        sources: { ...prev.desktop?.sources, [key]: checked },
+                      },
+                    }))
+                  }
+                />
+              )}
+
+              {desktopEnabled && (
+                <SettingsSwitchRow
+                  title={<span className="font-normal">{nt("soundTitle")}</span>}
+                  control={
+                    <Switch
+                      aria-label={nt("soundTitle")}
+                      disabled={isSaving}
+                      checked={!desktopCfg?.silent}
+                      onCheckedChange={(checked) =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          desktop: { ...prev.desktop, silent: !checked },
+                        }))
+                      }
+                    />
+                  }
+                />
+              )}
+            </SettingsListCard>
+          </div>
+
+          <div
+            data-consumer="im"
+            role="group"
+            aria-label={nt("imTitle")}
+            className="@container min-w-0"
+          >
+            <SettingsListCard>
+              <SettingsSwitchRow
+                title={nt("imTitle")}
+                control={
+                  <>
+                    {imEnabled && (
+                      <TestActionButton
+                        consumerLabel={nt("imTitle")}
+                        cardDirty={imDirty}
+                        isSaving={isSaving}
+                        isTesting={testingChannel === "im"}
+                        anyTesting={testingChannel !== null}
+                        onTest={() => void handleTest("im")}
+                      />
+                    )}
+                    <Switch
+                      aria-label={nt("imTitle")}
+                      disabled={isSaving}
+                      checked={imEnabled}
+                      onCheckedChange={(checked) => {
+                        setImPrimaryInvalid(false);
+                        setImFallbackDuplicate(false);
+                        updateDraft((prev) => ({
+                          ...prev,
+                          im: { ...prev.im, enabled: checked },
+                        }));
+                      }}
+                    />
+                  </>
+                }
+              />
+
+              {imEnabled && (
+                <div data-field="primary">
+                  <SettingsListRow
+                    title={
+                      <label htmlFor="im-primary" className="font-normal">
+                        {nt("imPrimaryLabel")}
+                      </label>
                     }
-                    control={
-                      <>
-                        {desktopEnabled && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-muted-foreground hover:text-foreground"
-                            disabled={isDirty || isSaving || testingChannel !== null}
-                            loading={testingChannel === "desktop"}
-                            title={isDirty ? nt("saveToTestHint") : undefined}
-                            aria-label={formatMessage(nt("sendTestAria"), {
-                              consumer: nt("desktopTitle"),
-                            })}
-                            onClick={() => void handleTest("desktop")}
-                          >
-                            {nt("sendTest")}
-                          </Button>
-                        )}
-                        <Switch
-                          aria-label={nt("desktopTitle")}
+                    description={
+                      imPrimaryInvalid ? (
+                        <span id="im-primary-error" role="alert" className="text-destructive">
+                          {nt("imPrimaryRequired")}
+                        </span>
+                      ) : undefined
+                    }
+                    trailing={
+                      <div className="w-56 @[480px]:w-80">
+                        <NotificationSessionSelect
+                          id="im-primary"
+                          ref={primarySelectRef}
                           disabled={isSaving}
-                          checked={desktopEnabled}
-                          onCheckedChange={(checked) => {
-                            setDesktopDenied(false);
+                          ariaLabel={nt("imPrimaryLabel")}
+                          aria-describedby={imPrimaryInvalid ? "im-primary-error" : undefined}
+                          aria-invalid={imPrimaryInvalid || undefined}
+                          placeholder={nt("imSelectPlaceholder")}
+                          value={imCfg?.primary}
+                          fallbackInfo={configQuery.data?.imPrimaryInfo}
+                          onChange={(next) => {
+                            setImPrimaryInvalid(false);
+                            if (
+                              next &&
+                              imCfg?.fallback &&
+                              next.channelID === imCfg.fallback.channelID &&
+                              next.sessionID === imCfg.fallback.sessionID
+                            ) {
+                              setImFallbackDuplicate(true);
+                            } else {
+                              setImFallbackDuplicate(false);
+                            }
                             updateDraft((prev) => ({
                               ...prev,
-                              desktop: { ...prev.desktop, enabled: checked },
+                              im: { ...prev.im, primary: next },
                             }));
                           }}
                         />
-                      </>
+                      </div>
                     }
                   />
+                </div>
+              )}
 
-                  {desktopEnabled && (
-                    <SettingsSwitchRow
-                      title={nt("silentTitle")}
-                      description={nt("silentDescription")}
-                      control={
-                        <Switch
-                          aria-label={nt("silentTitle")}
+              {imEnabled && (
+                <div data-field="fallback">
+                  <SettingsListRow
+                    title={
+                      <label htmlFor="im-fallback" className="font-normal">
+                        {nt("imFallbackLabel")}
+                      </label>
+                    }
+                    description={
+                      imFallbackDuplicate ? (
+                        <span id="im-fallback-error" role="alert" className="text-destructive">
+                          {nt("imFallbackDuplicate")}
+                        </span>
+                      ) : undefined
+                    }
+                    trailing={
+                      <div className="w-56 @[480px]:w-80">
+                        <NotificationSessionSelect
+                          id="im-fallback"
+                          allowClear
                           disabled={isSaving}
-                          checked={Boolean(desktopCfg?.silent)}
-                          onCheckedChange={(checked) =>
+                          ariaLabel={nt("imFallbackLabel")}
+                          aria-describedby={imFallbackDuplicate ? "im-fallback-error" : undefined}
+                          aria-invalid={imFallbackDuplicate || undefined}
+                          placeholder={nt("imFallbackPlaceholder")}
+                          value={imCfg?.fallback}
+                          fallbackInfo={configQuery.data?.imFallbackInfo}
+                          onChange={(next) => {
+                            if (
+                              next &&
+                              imCfg?.primary &&
+                              next.channelID === imCfg.primary.channelID &&
+                              next.sessionID === imCfg.primary.sessionID
+                            ) {
+                              setImFallbackDuplicate(true);
+                            } else {
+                              setImFallbackDuplicate(false);
+                            }
                             updateDraft((prev) => ({
                               ...prev,
-                              desktop: { ...prev.desktop, silent: checked },
-                            }))
-                          }
+                              im: { ...prev.im, fallback: next },
+                            }));
+                          }}
                         />
-                      }
-                    />
-                  )}
-
-                  {desktopEnabled && (
-                    <SourceGroup
-                      consumerKey="desktop"
-                      consumerLabel={nt("desktopTitle")}
-                      noneMessage={nt("sourcesNoneDesktop")}
-                      sources={desktopCfg?.sources}
-                      disabled={isSaving}
-                      onToggle={(key, checked) =>
-                        updateDraft((prev) => ({
-                          ...prev,
-                          desktop: {
-                            ...prev.desktop,
-                            sources: { ...prev.desktop?.sources, [key]: checked },
-                          },
-                        }))
-                      }
-                    />
-                  )}
-                </SettingsListCard>
-              </div>
-            </FormSection>
-
-            <FormSection
-              title={nt("imSectionTitle")}
-              description={nt("imSectionDesc")}
-              action={
-                isDirty && imEnabled ? (
-                  <span role="status" data-test-blocked="im" className="text-xs text-muted-foreground">
-                    {nt("saveToTestHint")}
-                  </span>
-                ) : undefined
-              }
-            >
-              <div data-consumer="im">
-                <SettingsListCard>
-                  <div>
-                    <SettingsSwitchRow
-                      title={nt("imTitle")}
-                      description={nt("imDescription")}
-                      control={
-                        <>
-                          {imEnabled && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="text-muted-foreground hover:text-foreground"
-                              disabled={isDirty || isSaving || testingChannel !== null}
-                              loading={testingChannel === "im"}
-                              title={isDirty ? nt("saveToTestHint") : undefined}
-                              aria-label={formatMessage(nt("sendTestAria"), {
-                                consumer: nt("imTitle"),
-                              })}
-                              onClick={() => void handleTest("im")}
-                            >
-                              {nt("sendTest")}
-                            </Button>
-                          )}
-                          <Switch
-                            aria-label={nt("imTitle")}
-                            disabled={isSaving}
-                            checked={imEnabled}
-                            onCheckedChange={(checked) => {
-                              setImPrimaryInvalid(false);
-                              setImFallbackDuplicate(false);
-                              updateDraft((prev) => ({
-                                ...prev,
-                                im: { ...prev.im, enabled: checked },
-                              }));
-                            }}
-                          />
-                        </>
-                      }
-                    />
-
-                    {imEnabled && (
-                      <div className="px-3.5 pt-1 pb-4">
-                        <FormRow cols={2}>
-                          <Field
-                            label={nt("imPrimaryLabel")}
-                            required
-                            fieldKey="imPrimary"
-                            error={imPrimaryInvalid ? nt("imPrimaryRequired") : undefined}
-                            hint={nt("imPrimaryHint")}
-                          >
-                            {(props) => (
-                              <NotificationSessionSelect
-                                ref={primarySelectRef}
-                                {...props}
-                                disabled={isSaving}
-                                ariaLabel={nt("imPrimaryLabel")}
-                                placeholder={nt("imSelectPlaceholder")}
-                                value={imCfg?.primary}
-                                fallbackInfo={configQuery.data?.imPrimaryInfo}
-                                onChange={(next) => {
-                                  setImPrimaryInvalid(false);
-                                  if (
-                                    next &&
-                                    imCfg?.fallback &&
-                                    next.channelID === imCfg.fallback.channelID &&
-                                    next.sessionID === imCfg.fallback.sessionID
-                                  ) {
-                                    setImFallbackDuplicate(true);
-                                  } else {
-                                    setImFallbackDuplicate(false);
-                                  }
-                                  updateDraft((prev) => ({
-                                    ...prev,
-                                    im: { ...prev.im, primary: next },
-                                  }));
-                                }}
-                              />
-                            )}
-                          </Field>
-
-                          <Field
-                            label={nt("imFallbackLabel")}
-                            fieldKey="imFallback"
-                            error={imFallbackDuplicate ? nt("imFallbackDuplicate") : undefined}
-                            hint={nt("imFallbackHint")}
-                          >
-                            {(props) => (
-                              <NotificationSessionSelect
-                                {...props}
-                                allowClear
-                                disabled={isSaving}
-                                ariaLabel={nt("imFallbackLabel")}
-                                placeholder={nt("imFallbackPlaceholder")}
-                                value={imCfg?.fallback}
-                                fallbackInfo={configQuery.data?.imFallbackInfo}
-                                onChange={(next) => {
-                                  if (
-                                    next &&
-                                    imCfg?.primary &&
-                                    next.channelID === imCfg.primary.channelID &&
-                                    next.sessionID === imCfg.primary.sessionID
-                                  ) {
-                                    setImFallbackDuplicate(true);
-                                  } else {
-                                    setImFallbackDuplicate(false);
-                                  }
-                                  updateDraft((prev) => ({
-                                    ...prev,
-                                    im: { ...prev.im, fallback: next },
-                                  }));
-                                }}
-                              />
-                            )}
-                          </Field>
-                        </FormRow>
                       </div>
-                    )}
-                  </div>
-
-                  {imEnabled && (
-                    <SourceGroup
-                      consumerKey="im"
-                      consumerLabel={nt("imTitle")}
-                      noneMessage={nt("sourcesNoneIM")}
-                      sources={imCfg?.sources}
-                      disabled={isSaving}
-                      onToggle={(key, checked) =>
-                        updateDraft((prev) => ({
-                          ...prev,
-                          im: {
-                            ...prev.im,
-                            sources: { ...prev.im?.sources, [key]: checked },
-                          },
-                        }))
-                      }
-                    />
-                  )}
-                </SettingsListCard>
-              </div>
-            </FormSection>
-
-            <p data-webhook-note="" className="text-xs leading-5 text-muted-foreground">
-              {nt("webhookNotePrefix")}
-              <code className="font-mono">system.alert</code>
-              {nt("webhookNoteComma")}
-              <code className="font-mono">system.attention_reminder</code>
-              {nt("webhookNoteOr")}
-              <code className="font-mono">system.custom_notification</code>
-              {nt("webhookNoteSuffix")}
-              <Link
-                to="/webhooks"
-                className="ml-2 inline-flex items-center gap-0.5 rounded-control font-medium whitespace-nowrap text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {nt("webhookManageLink")}
-                <ChevronRight className="size-3" aria-hidden="true" />
-              </Link>
-            </p>
-
-            <SettingsStickyFooter
-              className="-mx-4 docked:-mx-6"
-              left={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="-ml-1.5 px-1.5 text-muted-foreground hover:text-foreground"
-                  title={nt("resetTitle")}
-                  disabled={isSaving}
-                  onClick={handleReset}
-                >
-                  {nt("reset")}
-                </Button>
-              }
-              status={
-                isDirty ? (
-                  <span role="status" className="text-foreground">
-                    {nt("unsavedChanges")}
-                  </span>
-                ) : undefined
-              }
-              actions={
-                <>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={!isDirty || isSaving}
-                    onClick={handleCancel}
-                  >
-                    {nt("cancel")}
-                  </Button>
-                  <Button
-                    type="submit"
-                    loading={isSaving}
-                    disabled={!isDirty || isSaving}
-                  >
-                    {nt("save")}
-                  </Button>
-                </>
-              }
-            />
-          </form>
-        )}
-
-        <FormSection title={nt("deliveriesTitle")} description={nt("deliveriesDescription")}>
-          <div data-deliveries="">
-            <SettingsListCard>
-              {allDeliveries.length === 0 ? (
-                <div className="flex min-h-[52px] items-center px-3.5 py-2 text-sm text-muted-foreground">
-                  {nt("deliveriesEmpty")}
+                    }
+                  />
                 </div>
-              ) : (
-                allDeliveries.map((item) => {
-                  const badge = deliveryStatusBadge(item.status);
+              )}
+
+              {imEnabled && (
+                <SourceRow
+                  consumerKey="im"
+                  consumerLabel={nt("imTitle")}
+                  sources={imCfg?.sources}
+                  disabled={isSaving}
+                  onToggle={(key, checked) =>
+                    updateDraft((prev) => ({
+                      ...prev,
+                      im: {
+                        ...prev.im,
+                        sources: { ...prev.im?.sources, [key]: checked },
+                      },
+                    }))
+                  }
+                />
+              )}
+            </SettingsListCard>
+          </div>
+        </form>
+      )}
+
+      {allDeliveries.length > 0 && (
+        <div data-history="">
+          <FormSection divided={false} title={nt("deliveriesTitle")}>
+            <div data-deliveries="">
+              <SettingsListCard>
+                {allDeliveries.map((item) => {
                   const title = formatDeliveryTitle(item);
-                  const errText = humanizeDeliveryError(item.error);
                   const metaParts = [
                     formatDeliveryTimestamp(item.createdAt),
-                    deliveryCategoryLabel(item.category),
                     deliveryChannelLabel(item.channelKind),
-                    errText,
+                    humanizeDeliveryError(item.error),
                   ].filter(Boolean);
                   return (
                     <div
@@ -754,40 +721,29 @@ export default function AdminNotificationsPage() {
                           {metaParts.join(" · ")}
                         </span>
                       </div>
-                      <Badge tone={badge.tone} className="shrink-0">
-                        {badge.label}
-                      </Badge>
+                      <DeliveryStatus status={item.status} />
                     </div>
                   );
-                })
+                })}
+              </SettingsListCard>
+              {hasMoreDeliveries && (
+                <div className="mt-2 flex justify-center">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-muted-foreground hover:text-foreground"
+                    disabled={deliveriesQuery.isFetchingNextPage}
+                    onClick={() => void handleLoadMore()}
+                  >
+                    {deliveriesQuery.isFetchingNextPage ? nt("loadingMore") : nt("loadMore")}
+                  </Button>
+                </div>
               )}
-            </SettingsListCard>
-            {hasMoreDeliveries && (
-              <div className="mt-2 flex justify-center">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-muted-foreground hover:text-foreground"
-                  disabled={deliveriesQuery.isFetchingNextPage}
-                  onClick={() => void handleLoadMore()}
-                >
-                  {deliveriesQuery.isFetchingNextPage ? nt("loadingMore") : nt("loadMore")}
-                </Button>
-              </div>
-            )}
-          </div>
-        </FormSection>
-      </SettingsPageContent>
-
-      <DirtyLeaveDialog
-        open={leaveGuard.open}
-        title={nt("discardTitle")}
-        description={nt("discardDescription")}
-        confirmLabel={nt("discardConfirm")}
-        cancelLabel={nt("discardCancel")}
-        onConfirmLeave={leaveGuard.confirmLeave}
-        onStay={leaveGuard.stay}
-      />
-    </SettingsPageShell>
+            </div>
+          </FormSection>
+        </div>
+      )}
+    </SettingsConditionalSavePage>
   );
 }

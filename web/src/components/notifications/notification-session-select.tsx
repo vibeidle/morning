@@ -316,7 +316,7 @@ export const NotificationSessionSelect = forwardRef<
         </button>
       </PopoverTrigger>
       <PopoverContent
-        align="start"
+        align="end"
         sideOffset={4}
         className="w-[320px] max-w-[calc(100vw-2rem)] p-1.5"
         onKeyDown={handleKeyDown}

@@ -2404,18 +2404,11 @@ export function AutomationForm({
                   data-content-filters=""
                   className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 border-t border-border-subtle pt-4"
                 >
-                  <div className="grid gap-1">
-                    <h3 className="text-sm font-semibold text-foreground">
-                      {s.filterEditor.mode === "multi"
-                        ? automationsText.filterSectionMultiTitle
-                        : automationsText.filterSectionSingleTitle}
-                    </h3>
-                    <p className="text-xs text-muted-foreground">
-                      {s.filterEditor.mode === "multi"
-                        ? automationsText.filterSectionMultiDesc
-                        : automationsText.filterSectionSingleDesc}
-                    </p>
-                  </div>
+                  <h3 className="text-sm font-semibold text-foreground">
+                    {s.filterEditor.mode === "multi"
+                      ? automationsText.filterSectionMultiTitle
+                      : automationsText.filterSectionSingleTitle}
+                  </h3>
 
                   {s.filterEditor.mode === "single" ? (
                     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
@@ -2675,7 +2668,7 @@ export function AutomationForm({
                 {!isPluginManaged && (
                   <div
                     data-preview-history=""
-                    className="grid justify-items-start gap-1.5 border-t border-border-subtle pt-4"
+                    className="grid justify-items-start border-t border-border-subtle pt-4"
                   >
                     <Button
                       ref={previewBtnRef}
@@ -2686,7 +2679,6 @@ export function AutomationForm({
                       <ScanSearch className="size-3.5" aria-hidden />
                       {automationsText.previewHistoryBtn}
                     </Button>
-                    <p className="text-xs text-muted-foreground">{automationsText.previewHistoryBtnHint}</p>
                   </div>
                 )}
               </>

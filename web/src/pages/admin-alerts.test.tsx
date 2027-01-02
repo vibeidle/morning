@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { AppLayout } from "@/components/layout/app-layout";
@@ -113,31 +113,34 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   chooseLocale("");
   localStorage.clear();
   vi.restoreAllMocks();
 });
 
-describe("AdminAlertsPage (C1)", () => {
-  it("renders compact 52px empty status row, conditions section, and no sticky footer when clean", async () => {
+describe("AdminAlertsPage (C1 v4)", () => {
+  it("renders compact 52px empty status row, streamlined conditions with only channelOffline description, and no sticky footer when clean", async () => {
     const { container } = renderAlertsPage();
-    expect(await screen.findByText("没有活跃告警")).toBeTruthy();
-    expect(screen.queryByText("当前运行正常")).toBeNull();
+    expect(await screen.findByText("没有告警")).toBeTruthy();
     expect(container.querySelector("[data-alerts-off]")).toBeNull();
     expect(container.querySelector("[data-alert-toolbar]")).toBeNull();
     expect(container.querySelector("[data-alert-note]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "全部确认" })).toBeNull();
 
     const form = container.querySelector("form[data-conditions-form]") as HTMLElement;
     expect(form).not.toBeNull();
+    expect(form.getAttribute("id")).toBe("alert-conditions");
     expect(await screen.findByRole("switch", { name: "通道离线" })).toBeTruthy();
+    expect(screen.getByText("离线超过 5 分钟")).toBeTruthy();
     expect(screen.getByRole("switch", { name: "规则连续失败" })).toBeTruthy();
     expect(screen.getByRole("switch", { name: "消息发送失败" })).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "Webhook 丢包" })).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "重复提醒" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Webhook 丢弃事件" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "未查看时重复提醒" })).toBeTruthy();
     expect(screen.getByLabelText("连续失败次数")).toBeTruthy();
+    expect(within(form).queryByRole("link")).toBeNull();
     expect(container.querySelector("[data-settings-sticky-footer]")).toBeNull();
-    expect(within(form).getByRole("link", { name: "通知" }).getAttribute("href")).toBe("/admin/notifications");
   });
 
   it("shows disabled types summary strictly from saved 4 alert types (ignoring repeatReminders and draft)", async () => {
@@ -150,10 +153,10 @@ describe("AdminAlertsPage (C1)", () => {
         repeatReminders: false,
       },
     });
-    expect(await screen.findByText("没有活跃告警")).toBeTruthy();
+    expect(await screen.findByText("没有告警")).toBeTruthy();
     expect(container.querySelector("[data-alerts-off]")?.textContent).toBe(" · 已关闭 1 类");
 
-    fireEvent.click(screen.getByRole("switch", { name: "Webhook 丢包" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Webhook 丢弃事件" }));
     expect(container.querySelector("[data-alerts-off]")?.textContent).toBe(" · 已关闭 1 类");
 
     cleanup();
@@ -167,11 +170,11 @@ describe("AdminAlertsPage (C1)", () => {
         repeatReminders: false,
       },
     });
-    expect(await screen.findByText("No active alerts")).toBeTruthy();
+    expect(await screen.findByText("No alerts")).toBeTruthy();
     expect(enView.container.querySelector("[data-alerts-off]")?.textContent).toBe(" · 2 types off");
   });
 
-  it("renders independent skeletons and independent error cards for alerts and alert conditions", async () => {
+  it("renders independent skeletons and compact single-row error cards without collapsible details", async () => {
     let resolveAlerts!: (v: NotificationAlertsResp) => void;
     let resolveConfig!: (v: NotificationAlertConfigResp) => void;
     const pendingAlerts = new Promise<NotificationAlertsResp>((r) => { resolveAlerts = r; });
@@ -183,7 +186,7 @@ describe("AdminAlertsPage (C1)", () => {
     expect(screen.queryByRole("switch", { name: "通道离线" })).toBeNull();
 
     resolveAlerts({ activeCount: 0, unacknowledgedCount: 0, items: [] });
-    expect(await screen.findByText("没有活跃告警")).toBeTruthy();
+    expect(await screen.findByText("没有告警")).toBeTruthy();
     expect(container.querySelector("[data-alerts-off]")).toBeNull();
 
     resolveConfig({
@@ -194,153 +197,88 @@ describe("AdminAlertsPage (C1)", () => {
     expect(container.querySelector("[data-alerts-off]")?.textContent).toBe(" · 已关闭 1 类");
     cleanup();
 
-    renderAlertsPage({ alertsError: true });
-    expect(await screen.findByText("没能读取告警")).toBeTruthy();
-    expect(screen.queryByText("没有活跃告警")).toBeNull();
+    const alertsErrView = renderAlertsPage({ alertsError: true });
+    expect(await screen.findByText("无法加载告警")).toBeTruthy();
+    expect(screen.getByText("service unavailable")).toBeTruthy();
+    expect(alertsErrView.container.querySelector("details")).toBeNull();
+    expect(screen.queryByText("没有告警")).toBeNull();
     expect(await screen.findByRole("switch", { name: "通道离线" })).toBeTruthy();
     cleanup();
 
     const errView = renderAlertsPage({ alertConfigError: true });
-    expect(await screen.findByText("没有活跃告警")).toBeTruthy();
+    expect(await screen.findByText("没有告警")).toBeTruthy();
     expect(errView.container.querySelector("[data-alerts-off]")).toBeNull();
-    expect(await screen.findByText("没能读取告警条件")).toBeTruthy();
-    expect(within(errView.container.querySelector("[data-conditions-error]") as HTMLElement).getByRole("button", { name: "重试" })).toBeTruthy();
+    expect(await screen.findByText("无法加载告警条件")).toBeTruthy();
+    expect(errView.container.querySelector("details")).toBeNull();
+    expect(
+      within(errView.container.querySelector("[data-conditions-error]") as HTMLElement).getByRole("button", {
+        name: "重试",
+      }),
+    ).toBeTruthy();
   });
 
-  it("hides threshold select when automationFailures is off, preserves value on re-enable, and inserts custom API thresholds", async () => {
-    renderAlertsPage({
+  it("renders inline threshold select inside automationFailures row, hides and preserves value when off, and inserts custom API thresholds", async () => {
+    const { container } = renderAlertsPage({
       alertConfigResp: {
         ...DEFAULT_ALERT_CONFIG,
         automationFailures: { enabled: true, threshold: 7 },
       },
     });
     const select = (await screen.findByLabelText("连续失败次数")) as HTMLSelectElement;
+    const autoRow = container.querySelector('[data-cond="automationFailures"]') as HTMLElement;
+    expect(autoRow.contains(select)).toBe(true);
     expect(select.value).toBe("7");
+    expect(select.className).toContain("w-[88px]");
     expect(Array.from(select.options).map((o) => o.value)).toEqual(["1", "2", "3", "5", "7", "10"]);
     expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["1 次", "2 次", "3 次", "5 次", "7 次", "10 次"]);
 
-    const autoSwitch = screen.getByRole("switch", { name: "规则连续失败" });
+    const autoSwitch = within(autoRow).getByRole("switch", { name: "规则连续失败" });
     fireEvent.click(autoSwitch);
-    expect(screen.queryByLabelText("连续失败次数")).toBeNull();
+    expect(within(autoRow).queryByLabelText("连续失败次数")).toBeNull();
     fireEvent.click(autoSwitch);
-    expect(((await screen.findByLabelText("连续失败次数")) as HTMLSelectElement).value).toBe("7");
+    expect(((await within(autoRow).findByLabelText("连续失败次数")) as HTMLSelectElement).value).toBe("7");
+
+    cleanup();
+    chooseLocale("en");
+    renderAlertsPage({
+      alertConfigResp: {
+        ...DEFAULT_ALERT_CONFIG,
+        automationFailures: { enabled: true, threshold: 3 },
+      },
+    });
+    const enSelect = (await screen.findByLabelText("Failures in a row")) as HTMLSelectElement;
+    expect(enSelect.className).toContain("w-[104px]");
+    expect(Array.from(enSelect.options).map((o) => o.textContent)).toEqual([
+      "1 time",
+      "2 times",
+      "3 times",
+      "5 times",
+      "10 times",
+    ]);
   });
 
   it("formats clearTipForAlert dynamically from saved threshold including singular n=1 and unknown loading state", () => {
     chooseLocale("zh-Hans");
-    expect(clearTipForAlert("automation_failures", 5)).toBe("移除这条告警；再连续失败 5 次才会再次告警");
-    expect(clearTipForAlert("automation_failures", 1)).toBe("移除这条告警；再失败 1 次就会再次告警");
-    expect(clearTipForAlert("automation_failures", undefined)).toBe("移除这条告警；再连续失败达到设定次数才会再次告警");
+    expect(clearTipForAlert("automation_failures", 5)).toBe("再次连续失败 5 次时告警");
+    expect(clearTipForAlert("automation_failures", 1)).toBe("再次失败时告警");
+    expect(clearTipForAlert("automation_failures", undefined)).toBe("再次连续失败达到设定次数时告警");
+    expect(clearTipForAlert("outbox_failed")).toBe("有新的失败时再次告警");
+    expect(clearTipForAlert("webhook_drop")).toBe("有新的丢弃时再次告警");
 
     chooseLocale("en");
-    expect(clearTipForAlert("automation_failures", 5)).toBe("Removes this alert. It returns after 5 more failures in a row.");
-    expect(clearTipForAlert("automation_failures", 1)).toBe("Removes this alert. It returns after 1 more failure.");
-    expect(clearTipForAlert("automation_failures", undefined)).toBe("Removes this alert. It returns after failing the set number of times in a row.");
+    expect(clearTipForAlert("automation_failures", 5)).toBe("Alerts again after 5 more failures in a row");
+    expect(clearTipForAlert("automation_failures", 1)).toBe("Alerts again after the next failure");
+    expect(clearTipForAlert("automation_failures", undefined)).toBe(
+      "Alerts again after failing the set number of times in a row",
+    );
+    expect(clearTipForAlert("outbox_failed")).toBe("Alerts again if another message fails");
+    expect(clearTipForAlert("webhook_drop")).toBe("Alerts again if more events are dropped");
   });
 
-  it("preserves unsaved draft while acknowledging alerts, guards navigation, locks only conditions during save, handles save failure/success, and restores heading focus", async () => {
+  it("renders streamlined v4 alert rows sorted by firstTriggeredAt DESC with inline offline failed link, no filter/ack/note/placeholder, and silent clear", async () => {
     const now = Date.now();
-    const postSpy = vi.spyOn(client, "POST").mockResolvedValue(reply({ dedupKey: "ops:channel_offline:ch_1", acknowledgedAt: new Date(now).toISOString() }));
-
-    let resolvePut!: (v: unknown) => void;
-    const putSpy = vi.spyOn(client, "PUT").mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolvePut = resolve;
-        }) as never,
-    );
-
-    const { container, router } = renderAlertsPage({
-      alertsResp: {
-        activeCount: 1,
-        unacknowledgedCount: 1,
-        items: [
-          {
-            dedupKey: "ops:channel_offline:ch_1",
-            faultDomain: "channel:ch_1",
-            kind: "channel_offline",
-            sourceID: "ch_1",
-            sourceName: "acme_support_bot",
-            channelType: "telegram",
-            title: "acme_support_bot is offline",
-            occurrenceCount: 1,
-            suppressedCount: 0,
-            firstTriggeredAt: new Date(now - 60_000).toISOString(),
-            lastOccurredAt: new Date(now - 60_000).toISOString(),
-            updatedAt: new Date(now).toISOString(),
-          },
-        ],
-      },
-    });
-
-    const select = (await screen.findByLabelText("连续失败次数")) as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: "5" } });
-
-    const footer = container.querySelector("[data-settings-sticky-footer]") as HTMLElement;
-    expect(footer).not.toBeNull();
-    expect(within(footer).getByText("未保存的更改")).toBeTruthy();
-    expect(within(footer).queryByRole("button", { name: "重置" })).toBeNull();
-
-    const ackBtn = screen.getByRole("button", { name: /确认「acme_support_bot/ }) as HTMLButtonElement;
-    fireEvent.click(ackBtn);
-    await vi.waitFor(() =>
-      expect(postSpy).toHaveBeenCalledWith("/api/v1/notifications/alerts/ack", {
-        body: { dedupKey: "ops:channel_offline:ch_1", acknowledged: true },
-      }),
-    );
-    expect(select.value).toBe("5");
-    expect(container.querySelector("[data-settings-sticky-footer]")).not.toBeNull();
-
-    const form = container.querySelector("form[data-conditions-form]") as HTMLElement;
-    fireEvent.click(within(form).getByRole("link", { name: "通知" }));
-    expect(await screen.findByText("放弃未保存的更改？")).toBeTruthy();
-    expect(screen.getByText("告警条件的修改还没有保存。")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
-    expect(router.state.location.pathname).toBe("/admin/alerts");
-
-    fireEvent.click(within(footer).getByRole("button", { name: "保存" }));
-    await vi.waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
-    expect(select.disabled).toBe(true);
-    expect((screen.getByRole("switch", { name: "通道离线" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((within(footer).getByRole("button", { name: "取消" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: /确认「acme_support_bot/ }) as HTMLButtonElement).disabled).toBe(false);
-
-    resolvePut({
-      error: { code: "unavailable", message: "服务暂时不可用（503）" },
-      response: new Response(null, { status: 503 }),
-    });
-    expect(await screen.findByText(/告警条件未保存：服务暂时不可用（503）/)).toBeTruthy();
-    expect(select.value).toBe("5");
-    expect(select.disabled).toBe(false);
-
-    const savedResp: NotificationAlertConfigResp = {
-      ...DEFAULT_ALERT_CONFIG,
-      automationFailures: { enabled: true, threshold: 5 },
-    };
-    putSpy.mockResolvedValueOnce(reply(savedResp));
-    const toastSuccess = vi.spyOn(toast, "success").mockImplementation(() => "");
-    const saveBtn = within(container.querySelector("[data-settings-sticky-footer]") as HTMLElement).getByRole("button", { name: "保存" });
-    saveBtn.focus();
-    fireEvent.click(saveBtn);
-
-    await vi.waitFor(() => expect(container.querySelector("[data-settings-sticky-footer]")).toBeNull());
-    expect(toastSuccess).toHaveBeenCalledWith("告警条件已保存");
-    const heading = screen.getByRole("heading", { name: "告警条件" });
-    expect(heading.getAttribute("tabindex")).toBe("-1");
-    expect(document.activeElement).toBe(heading);
-
-    fireEvent.change(select, { target: { value: "10" } });
-    const cancelBtn = within(container.querySelector("[data-settings-sticky-footer]") as HTMLElement).getByRole("button", { name: "取消" });
-    cancelBtn.focus();
-    fireEvent.click(cancelBtn);
-    await vi.waitFor(() => expect(container.querySelector("[data-settings-sticky-footer]")).toBeNull());
-    expect(select.value).toBe("5");
-    expect(document.activeElement).toBe(heading);
-  });
-
-  it("renders structured Chinese/English alert rows, fault domains, suppressed outbox link, filter, ack, ack-all, and clear", async () => {
-    const now = Date.now();
-    const postSpy = vi.spyOn(client, "POST").mockResolvedValue(reply({ acknowledgedCount: 2, deleted: true }));
+    const postSpy = vi.spyOn(client, "POST").mockResolvedValue(reply({ deleted: true }));
+    const successToast = vi.spyOn(toast, "success").mockImplementation(() => "");
 
     const alertsResp: NotificationAlertsResp = {
       activeCount: 3,
@@ -359,7 +297,6 @@ describe("AdminAlertsPage (C1)", () => {
           suppressedCount: 3,
           firstTriggeredAt: new Date(now - 367 * 60_000).toISOString(),
           lastOccurredAt: new Date(now - 367 * 60_000).toISOString(),
-          lastNotifiedAt: new Date(now - 5 * 60_000).toISOString(),
           updatedAt: new Date(now).toISOString(),
         },
         {
@@ -372,9 +309,8 @@ describe("AdminAlertsPage (C1)", () => {
           link: "/automations/tsk_7f2c",
           occurrenceCount: 4,
           suppressedCount: 0,
-          firstTriggeredAt: new Date(now - 60 * 60_000).toISOString(),
+          firstTriggeredAt: new Date(now - 10 * 60_000).toISOString(),
           lastOccurredAt: new Date(now - 2 * 60_000).toISOString(),
-          lastNotifiedAt: new Date(now - 10 * 60_000).toISOString(),
           updatedAt: new Date(now).toISOString(),
         },
         {
@@ -384,9 +320,9 @@ describe("AdminAlertsPage (C1)", () => {
           sourceID: "ch_slack_eu",
           sourceName: "Acme EU (prod)",
           channelType: "slack",
-          title: "7 messages failed to send",
+          title: "3 messages failed to send",
           link: "/outbox?status=failed&channelID=ch_slack_eu",
-          occurrenceCount: 7,
+          occurrenceCount: 3,
           suppressedCount: 0,
           firstTriggeredAt: new Date(now - 45 * 60_000).toISOString(),
           lastOccurredAt: new Date(now - 3 * 60_000).toISOString(),
@@ -399,81 +335,250 @@ describe("AdminAlertsPage (C1)", () => {
     const { container } = renderAlertsPage({ alertsResp });
     const list = await screen.findByRole("list", { name: "告警" });
 
-    expect(within(list).getByText("acme_support_bot 通道持续离线")).toBeTruthy();
+    expect(container.querySelector("[data-alert-toolbar]")).toBeNull();
+    expect(container.querySelector("[data-alert-note]")).toBeNull();
+    expect(container.querySelector("[data-no-clear]")).toBeNull();
+    expect(container.querySelector("[data-fault-domain]")).toBeNull();
+    expect(screen.queryByRole("button", { name: /确认/ })).toBeNull();
+    expect(screen.queryByText("已确认")).toBeNull();
+
+    const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-alert-row]"));
+    expect(rows.map((r) => r.getAttribute("data-kind"))).toEqual([
+      "automation_failures",
+      "outbox_failed",
+      "channel_offline",
+    ]);
+    for (const row of rows) {
+      expect(row.querySelector("svg.text-destructive")).not.toBeNull();
+    }
+
     expect(within(list).getByText("客户群退款分诊 规则连续失败 4 次")).toBeTruthy();
-    expect(within(list).getByText("发件箱有 7 条发送失败")).toBeTruthy();
-    expect(within(list).getByText("已抑制 3 条关联发件箱失败")).toBeTruthy();
-    expect(within(list).getByText(/确认后仍有新增/)).toBeTruthy();
+    expect(within(list).getByText("Acme EU (prod) 有 3 条消息发送失败")).toBeTruthy();
+    expect(within(list).getByText("acme_support_bot 通道离线")).toBeTruthy();
 
     const offlineRow = container.querySelector('[data-kind="channel_offline"]') as HTMLElement;
-    expect(within(offlineRow).getByRole("button", { name: "查看通道「acme_support_bot 通道持续离线」" })).toBeTruthy();
+    const failedLink = offlineRow.querySelector("a[data-alert-failed]") as HTMLAnchorElement;
+    expect(failedLink.textContent).toBe("3 条消息发送失败");
+    expect(failedLink.getAttribute("href")).toBe("/outbox?status=failed&channelID=ch_tg01");
     expect(offlineRow.querySelector('[data-alert-btn="clear"]')).toBeNull();
-    expect(offlineRow.querySelector("[data-no-clear]")).not.toBeNull();
-
-    const outboxRow = container.querySelector('[data-kind="outbox_failed"]') as HTMLElement;
-    expect(within(outboxRow).getByRole("button", { name: /取消确认/ }).getAttribute("title")).toBe("重新标为未确认");
+    expect(
+      within(offlineRow).getByRole("button", { name: "查看「acme_support_bot 通道离线」" }),
+    ).toBeTruthy();
 
     const autoRow = container.querySelector('[data-kind="automation_failures"]') as HTMLElement;
-    expect(autoRow.querySelector('[data-alert-btn="clear"]')).not.toBeNull();
+    const autoButtons = Array.from(autoRow.querySelectorAll("button")).map((b) => b.getAttribute("data-alert-btn"));
+    expect(autoButtons).toEqual(["clear", "view"]);
 
-    fireEvent.click(screen.getByRole("radio", { name: "未确认 (2)" }));
-    expect(container.querySelectorAll("[data-alert-row]").length).toBe(2);
-
-    fireEvent.click(screen.getByRole("radio", { name: "已确认 (1)" }));
-    expect(container.querySelectorAll("[data-alert-row]").length).toBe(1);
-
-    fireEvent.click(screen.getByRole("radio", { name: "全部 (3)" }));
-    fireEvent.click(screen.getByRole("button", { name: "全部确认" }));
-    await vi.waitFor(() =>
-      expect(postSpy).toHaveBeenCalledWith("/api/v1/notifications/alerts/ack-all"),
-    );
-
-    const freshOfflineRow = container.querySelector('[data-kind="channel_offline"]') as HTMLElement;
-    const freshAutoRow = container.querySelector('[data-kind="automation_failures"]') as HTMLElement;
-    await vi.waitFor(() =>
-      expect(
-        (within(freshOfflineRow).getByRole("button", { name: /确认「acme_support_bot/ }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(false),
-    );
-    fireEvent.click(within(freshOfflineRow).getByRole("button", { name: /确认「acme_support_bot/ }));
-    await vi.waitFor(() =>
-      expect(postSpy).toHaveBeenCalledWith("/api/v1/notifications/alerts/ack", {
-        body: { dedupKey: "ops:channel_offline:ch_tg01", acknowledged: true },
-      }),
-    );
-
-    await vi.waitFor(() =>
-      expect(
-        (within(freshAutoRow).getByRole("button", { name: /清除「客户群退款分诊/ }) as HTMLButtonElement)
-          .disabled,
-      ).toBe(false),
-    );
-    fireEvent.click(within(freshAutoRow).getByRole("button", { name: /清除「客户群退款分诊/ }));
+    fireEvent.click(within(autoRow).getByRole("button", { name: "清除「客户群退款分诊 规则连续失败 4 次」" }));
     await vi.waitFor(() =>
       expect(postSpy).toHaveBeenCalledWith("/api/v1/notifications/alerts/clear", {
         body: { dedupKey: "ops:automation_failures:tsk_7f2c" },
       }),
     );
+    expect(successToast).not.toHaveBeenCalled();
 
     cleanup();
     chooseLocale("en");
     renderAlertsPage({ alertsResp });
     const enList = await screen.findByRole("list", { name: "Alerts" });
-    expect(within(enList).getByText("acme_support_bot is offline")).toBeTruthy();
-    expect(within(enList).getByText("客户群退款分诊 failed 4 times in a row")).toBeTruthy();
-    expect(within(enList).getByText("7 messages failed to send")).toBeTruthy();
-    expect(within(enList).getByText("3 related outbox failures suppressed")).toBeTruthy();
+    expect(within(enList).getByText("Channel acme_support_bot is offline")).toBeTruthy();
+    expect(within(enList).getByText("Rule 客户群退款分诊 failed 4 times in a row")).toBeTruthy();
+    expect(within(enList).getByText("3 messages to Acme EU (prod) failed")).toBeTruthy();
+    expect(within(enList).getByText("3 messages failed")).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "Alert conditions" })).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "Channel offline" })).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "Repeated rule failures" })).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "Failed messages" })).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "Webhook drops" })).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "Repeat reminders" })).toBeTruthy();
-    expect(screen.getByLabelText("Failures in a row")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Dropped webhook events" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Repeat reminders until viewed" })).toBeTruthy();
   });
 
-  it("shows already-resolved toast on 404 from ack and preserves list on background refresh failure", async () => {
+  it("auto-marks rendered unseen alerts after 1s visible & focused, cancels on blur/hidden, and never calls ack-all", async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    const postSpy = vi.spyOn(client, "POST").mockResolvedValue(reply({}));
+    let focused = true;
+    vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+    let visibility: DocumentVisibilityState = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    });
+
+    renderAlertsPage({
+      alertsResp: {
+        activeCount: 2,
+        unacknowledgedCount: 1,
+        items: [
+          {
+            dedupKey: "ops:channel_offline:ch_1",
+            faultDomain: "channel:ch_1",
+            kind: "channel_offline",
+            sourceID: "ch_1",
+            sourceName: "acme_support_bot",
+            channelType: "telegram",
+            title: "acme_support_bot is offline",
+            occurrenceCount: 1,
+            suppressedCount: 0,
+            firstTriggeredAt: new Date(now - 60_000).toISOString(),
+            lastOccurredAt: new Date(now - 60_000).toISOString(),
+            updatedAt: new Date(now).toISOString(),
+          },
+          {
+            dedupKey: "ops:outbox_failed:ch_2",
+            faultDomain: "channel:ch_2",
+            kind: "outbox_failed",
+            sourceID: "ch_2",
+            sourceName: "Acme EU",
+            title: "2 messages failed",
+            occurrenceCount: 2,
+            suppressedCount: 0,
+            firstTriggeredAt: new Date(now - 30_000).toISOString(),
+            lastOccurredAt: new Date(now - 30_000).toISOString(),
+            acknowledgedAt: new Date(now - 10_000).toISOString(),
+            updatedAt: new Date(now).toISOString(),
+          },
+        ],
+      },
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(postSpy).not.toHaveBeenCalled();
+
+    focused = false;
+    fireEvent(window, new Event("blur"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(postSpy).not.toHaveBeenCalled();
+
+    focused = true;
+    visibility = "hidden";
+    fireEvent(window, new Event("focus"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(postSpy).not.toHaveBeenCalled();
+
+    visibility = "visible";
+    fireEvent(document, new Event("visibilitychange"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(999);
+    });
+    expect(postSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(postSpy).toHaveBeenCalledWith("/api/v1/notifications/alerts/ack", {
+      body: { dedupKey: "ops:channel_offline:ch_1", acknowledged: true },
+    });
+  });
+
+  it("renders conditional sticky footer outside form, leaves dialog without subtitle, locks only conditions during save, shows save error in footer, and restores form focus", async () => {
+    const now = Date.now();
+    vi.spyOn(client, "POST").mockResolvedValue(reply({ deleted: true }));
+
+    let resolvePut!: (v: unknown) => void;
+    const putSpy = vi.spyOn(client, "PUT").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePut = resolve;
+        }) as never,
+    );
+
+    const { container, router } = renderAlertsPage({
+      alertsResp: {
+        activeCount: 1,
+        unacknowledgedCount: 0,
+        items: [
+          {
+            dedupKey: "ops:outbox_failed:ch_1",
+            faultDomain: "channel:ch_1",
+            kind: "outbox_failed",
+            sourceID: "ch_1",
+            sourceName: "Acme EU",
+            channelType: "slack",
+            title: "2 messages failed",
+            occurrenceCount: 2,
+            suppressedCount: 0,
+            firstTriggeredAt: new Date(now - 60_000).toISOString(),
+            lastOccurredAt: new Date(now - 60_000).toISOString(),
+            acknowledgedAt: new Date(now - 30_000).toISOString(),
+            updatedAt: new Date(now).toISOString(),
+          },
+        ],
+      },
+    });
+
+    const select = (await screen.findByLabelText("连续失败次数")) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: "5" } });
+
+    const form = container.querySelector("form[data-conditions-form]") as HTMLFormElement;
+    const footer = container.querySelector("[data-settings-sticky-footer]") as HTMLElement;
+    expect(footer).not.toBeNull();
+    expect(form.contains(footer)).toBe(false);
+    expect(within(footer).getByText("未保存的更改")).toBeTruthy();
+    expect(within(footer).queryByRole("button", { name: "重置" })).toBeNull();
+    const saveFooterBtn = within(footer).getByRole("button", { name: "保存" });
+    expect(saveFooterBtn.getAttribute("form")).toBe("alert-conditions");
+
+    fireEvent.click(screen.getByRole("link", { name: "通知" }));
+    expect(await screen.findByText("放弃未保存的更改？")).toBeTruthy();
+    expect(screen.queryByText("告警条件的修改还没有保存。")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+    expect(router.state.location.pathname).toBe("/admin/alerts");
+
+    fireEvent.click(saveFooterBtn);
+    await vi.waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
+    expect(select.disabled).toBe(true);
+    expect((screen.getByRole("switch", { name: "通道离线" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(footer).getByRole("button", { name: "取消" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /清除「Acme EU/ }) as HTMLButtonElement).disabled).toBe(false);
+
+    resolvePut({
+      error: { code: "unavailable", message: "服务暂时不可用（503）" },
+      response: new Response(null, { status: 503 }),
+    });
+    expect(await within(footer).findByRole("alert")).toBeTruthy();
+    expect(within(footer).getByRole("alert").textContent).toBe("未能保存：服务暂时不可用（503）");
+    expect(select.value).toBe("5");
+    expect(select.disabled).toBe(false);
+
+    const savedResp: NotificationAlertConfigResp = {
+      ...DEFAULT_ALERT_CONFIG,
+      automationFailures: { enabled: true, threshold: 5 },
+    };
+    putSpy.mockResolvedValueOnce(reply(savedResp));
+    const toastSuccess = vi.spyOn(toast, "success").mockImplementation(() => "");
+    const retrySaveBtn = within(container.querySelector("[data-settings-sticky-footer]") as HTMLElement).getByRole(
+      "button",
+      { name: "保存" },
+    );
+    retrySaveBtn.focus();
+    fireEvent.click(retrySaveBtn);
+
+    await vi.waitFor(() => expect(container.querySelector("[data-settings-sticky-footer]")).toBeNull());
+    expect(toastSuccess).toHaveBeenCalledWith("已保存");
+    expect(document.activeElement).toBe(form);
+
+    fireEvent.change(select, { target: { value: "10" } });
+    const cancelBtn = within(container.querySelector("[data-settings-sticky-footer]") as HTMLElement).getByRole(
+      "button",
+      { name: "取消" },
+    );
+    cancelBtn.focus();
+    fireEvent.click(cancelBtn);
+    await vi.waitFor(() => expect(container.querySelector("[data-settings-sticky-footer]")).toBeNull());
+    expect(select.value).toBe("5");
+    expect(document.activeElement).toBe(form);
+  });
+
+  it("shows already-resolved toast on 404 from clear and preserves list on background refresh failure", async () => {
     const infoToast = vi.spyOn(toast, "info").mockImplementation(() => "");
     vi.spyOn(client, "POST").mockResolvedValueOnce({
       error: { code: "not_found", message: "not found" },
@@ -484,20 +589,21 @@ describe("AdminAlertsPage (C1)", () => {
     const { container, queryClient } = renderAlertsPage({
       alertsResp: {
         activeCount: 1,
-        unacknowledgedCount: 1,
+        unacknowledgedCount: 0,
         items: [
           {
-            dedupKey: "ops:channel_offline:ch_1",
+            dedupKey: "ops:outbox_failed:ch_1",
             faultDomain: "channel:ch_1",
-            kind: "channel_offline",
+            kind: "outbox_failed",
             sourceID: "ch_1",
             sourceName: "bot_1",
             channelType: "telegram",
-            title: "bot_1 is offline",
+            title: "1 message failed",
             occurrenceCount: 1,
             suppressedCount: 0,
             firstTriggeredAt: new Date().toISOString(),
             lastOccurredAt: new Date().toISOString(),
+            acknowledgedAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
           },
         ],
@@ -515,8 +621,8 @@ describe("AdminAlertsPage (C1)", () => {
       return (await baseGet(path)) as never;
     });
 
-    const ackBtn = await screen.findByRole("button", { name: /确认「bot_1/ });
-    fireEvent.click(ackBtn);
+    const clearBtn = await screen.findByRole("button", { name: /清除「bot_1/ });
+    fireEvent.click(clearBtn);
     await vi.waitFor(() => expect(infoToast).toHaveBeenCalledWith("告警已恢复"));
 
     failRefresh = true;
@@ -524,7 +630,7 @@ describe("AdminAlertsPage (C1)", () => {
     await vi.waitFor(() =>
       expect(container.querySelector("[data-alerts-refresh-error]")).not.toBeNull(),
     );
-    expect(screen.getByText("bot_1 通道持续离线")).toBeTruthy();
+    expect(screen.getByText("bot_1 有 1 条消息发送失败")).toBeTruthy();
   });
 
   it("cancels stale in-flight alert config GET on save so late responses cannot overwrite freshly saved threshold", async () => {
@@ -574,7 +680,7 @@ describe("AdminAlertsPage (C1)", () => {
 
     expect(select.value).toBe("5");
 
-    fireEvent.click(screen.getByRole("switch", { name: "重复提醒" }));
+    fireEvent.click(screen.getByRole("switch", { name: "未查看时重复提醒" }));
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await vi.waitFor(() => expect(putBodies).toHaveLength(2));
 

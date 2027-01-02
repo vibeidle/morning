@@ -15,7 +15,6 @@ export type NotificationAlertResp = Schemas["http.NotificationAlertResp"];
 export type NotificationAlertsResp = Schemas["http.NotificationAlertsResp"];
 export type NotificationAlertConfigResp = Schemas["http.NotificationAlertConfigResp"];
 export type NotificationAlertConfigReq = Schemas["http.NotificationAlertConfigReq"];
-export type NotificationAckAllResp = Schemas["http.NotificationAckAllResp"];
 export type NotificationClearResp = Schemas["http.NotificationClearResp"];
 export type NotificationDeliveryResp = Schemas["http.NotificationDeliveryResp"];
 export type NotificationDeliveriesResp = Schemas["http.NotificationDeliveriesResp"];
@@ -59,8 +58,8 @@ export const notificationKeys = {
 export function notificationConfigQuery() {
   return queryOptions({
     queryKey: notificationKeys.config(),
-    queryFn: async () =>
-      unwrap<NotificationConfigResp>(client.GET("/api/v1/notifications/config")),
+    queryFn: async ({ signal }) =>
+      unwrap<NotificationConfigResp>(client.GET("/api/v1/notifications/config", { signal })),
   });
 }
 
@@ -82,7 +81,7 @@ export function notificationAlertsQuery() {
   });
 }
 
-export async function fetchNotificationDeliveries(beforeID?: string, limit = 50): Promise<NotificationDeliveriesResp> {
+export async function fetchNotificationDeliveries(beforeID?: string, limit = 5): Promise<NotificationDeliveriesResp> {
   return unwrap<NotificationDeliveriesResp>(
     client.GET("/api/v1/notifications/deliveries", {
       params: {
@@ -123,12 +122,6 @@ export async function ackNotificationAlert(dedupKey: string, acknowledged: boole
   );
 }
 
-export async function ackAllNotificationAlerts(): Promise<NotificationAckAllResp> {
-  return unwrap<NotificationAckAllResp>(
-    client.POST("/api/v1/notifications/alerts/ack-all"),
-  );
-}
-
 export async function clearNotificationAlert(dedupKey: string): Promise<NotificationClearResp> {
   return unwrap<NotificationClearResp>(
     client.POST("/api/v1/notifications/alerts/clear", {
@@ -161,11 +154,98 @@ export function useNotificationHealthEvents(enabled = true) {
   );
 }
 
-export function useAlertConditionsFooterEffects(
+/**
+ * useMarkAlertsSeen marks rendered unseen alerts as viewed after 1 second while active,
+ * visible, and focused. It calls POST /api/v1/notifications/alerts/ack per rendered
+ * dedupKey (never ack-all) and suppresses errors silently.
+ */
+export function useMarkAlertsSeen(items: readonly NotificationAlertResp[], active: boolean) {
+  const queryClient = useQueryClient();
+  const inFlightRef = useRef<Set<string>>(new Set());
+
+  const unseenKeys: string[] = [];
+  const seenKeySet = new Set<string>();
+  for (const item of items) {
+    const key = item.dedupKey;
+    if (!key || item.acknowledgedAt || seenKeySet.has(key)) continue;
+    seenKeySet.add(key);
+    unseenKeys.push(key);
+  }
+  unseenKeys.sort();
+  const unseenSig = unseenKeys.join("\0");
+
+  useEffect(() => {
+    if (!active || !unseenSig) return;
+    const keys = unseenSig.split("\0");
+    let timer: number | null = null;
+    let disposed = false;
+
+    const isVisibleAndFocused = () =>
+      document.visibilityState === "visible" && document.hasFocus();
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const fire = () => {
+      timer = null;
+      if (disposed || !isVisibleAndFocused()) return;
+      const toSend = keys.filter((key) => !inFlightRef.current.has(key));
+      if (toSend.length === 0) return;
+      for (const key of toSend) {
+        inFlightRef.current.add(key);
+      }
+      void Promise.allSettled(
+        toSend.map((key) =>
+          ackNotificationAlert(key, true).finally(() => {
+            inFlightRef.current.delete(key);
+          }),
+        ),
+      ).then((results) => {
+        if (results.some((r) => r.status === "fulfilled")) {
+          void queryClient.invalidateQueries({ queryKey: notificationKeys.alerts() });
+        }
+      });
+    };
+
+    const schedule = () => {
+      if (disposed || !isVisibleAndFocused()) {
+        clearTimer();
+        return;
+      }
+      if (timer === null) {
+        timer = window.setTimeout(fire, 1000);
+      }
+    };
+
+    const onVisibilityOrFocus = () => schedule();
+    const onBlur = () => clearTimer();
+
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    window.addEventListener("focus", onVisibilityOrFocus);
+    window.addEventListener("blur", onBlur);
+    schedule();
+
+    return () => {
+      disposed = true;
+      clearTimer();
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [active, queryClient, unseenSig]);
+}
+
+/**
+ * useRestoreFocusWhenFooterCloses moves focus to the form container when the sticky
+ * footer unmounts and focus would otherwise drop to document.body.
+ */
+export function useRestoreFocusWhenFooterCloses(
   showFooter: boolean,
-  headingRef: { current: HTMLHeadingElement | null },
-  errorMessageText: string | undefined,
-  errorRef: { current: HTMLParagraphElement | null },
+  targetRef: { current: HTMLElement | null },
 ) {
   const prevShowFooterRef = useRef(false);
   useEffect(() => {
@@ -174,16 +254,10 @@ export function useAlertConditionsFooterEffects(
     if (wasVisible && !showFooter) {
       const active = document.activeElement;
       if (!active || active === document.body) {
-        headingRef.current?.focus();
+        targetRef.current?.focus();
       }
     }
-  }, [headingRef, showFooter]);
-
-  useEffect(() => {
-    if (errorMessageText) {
-      errorRef.current?.scrollIntoView?.({ block: "nearest" });
-    }
-  }, [errorMessageText, errorRef]);
+  }, [showFooter, targetRef]);
 }
 
 export function useMinuteTick(enabled = true): number {
@@ -196,23 +270,21 @@ export function useMinuteTick(enabled = true): number {
   return tick;
 }
 
-export function scheduleFocusNextAlertAction(
+export function scheduleFocusNextAlertView(
   listEl: HTMLElement | null,
-  toolbarEl: HTMLElement | null,
+  fallbackEl: HTMLElement | null,
   nextKey: string | undefined,
-  actionKind: "ack" | "clear",
 ) {
   window.requestAnimationFrame(() => {
     if (nextKey && listEl) {
-      const selector = `[data-alert-key="${CSS.escape(nextKey)}"] [data-alert-btn="${actionKind}"]`;
+      const selector = `[data-alert-key="${CSS.escape(nextKey)}"] [data-alert-btn="view"]`;
       const target = listEl.querySelector<HTMLButtonElement>(selector);
       if (target) {
         target.focus();
         return;
       }
     }
-    const radio = toolbarEl?.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="true"]');
-    radio?.focus();
+    fallbackEl?.focus();
   });
 }
 
@@ -250,16 +322,25 @@ function sameSources(a?: NotificationSourceFilterDTO, b?: NotificationSourceFilt
   );
 }
 
-export function isSameNotificationConfig(a: NotificationConfigDTO, b: NotificationConfigDTO): boolean {
+export function isSameDesktopNotificationConfig(a: NotificationConfigDTO, b: NotificationConfigDTO): boolean {
   return (
     Boolean(a.desktop?.enabled) === Boolean(b.desktop?.enabled) &&
     Boolean(a.desktop?.silent) === Boolean(b.desktop?.silent) &&
-    sameSources(a.desktop?.sources, b.desktop?.sources) &&
+    sameSources(a.desktop?.sources, b.desktop?.sources)
+  );
+}
+
+export function isSameIMNotificationConfig(a: NotificationConfigDTO, b: NotificationConfigDTO): boolean {
+  return (
     Boolean(a.im?.enabled) === Boolean(b.im?.enabled) &&
     normTarget(a.im?.primary) === normTarget(b.im?.primary) &&
     normTarget(a.im?.fallback) === normTarget(b.im?.fallback) &&
     sameSources(a.im?.sources, b.im?.sources)
   );
+}
+
+export function isSameNotificationConfig(a: NotificationConfigDTO, b: NotificationConfigDTO): boolean {
+  return isSameDesktopNotificationConfig(a, b) && isSameIMNotificationConfig(a, b);
 }
 
 export function cloneNotificationConfig(cfg?: NotificationConfigDTO): NotificationConfigDTO {
