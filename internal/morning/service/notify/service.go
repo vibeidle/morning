@@ -568,22 +568,6 @@ func (s *Service) Ack(ctx context.Context, dedupKey string, acknowledged bool, s
 	return model.NotificationAlertFromState(updated, s.resolveChannelType(ctx, updated.FaultDomain, nil)), nil
 }
 
-// AckAll marks every currently unacknowledged enabled operational alert as acknowledged.
-func (s *Service) AckAll(ctx context.Context) (int64, error) {
-	now := s.now()
-	s.rulesMu.Lock()
-	alertCfg := s.effectiveAlertConfig(ctx)
-	count, err := s.store.AckAllNotificationStates(ctx, now, alertCfg.DisabledKinds()...)
-	s.rulesMu.Unlock()
-	if err != nil {
-		return 0, err
-	}
-	if count > 0 {
-		s.publishHealth(ctx)
-	}
-	return count, nil
-}
-
 // Clear removes a clearable operational alert and records anti-retrigger watermarks or drop acknowledgements.
 // Ongoing channel_offline alerts cannot be falsely cleared and return ErrInvalidArgument.
 func (s *Service) Clear(ctx context.Context, dedupKey string) (bool, error) {

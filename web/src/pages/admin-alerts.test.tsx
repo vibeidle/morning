@@ -395,7 +395,7 @@ describe("AdminAlertsPage (C1 v4)", () => {
     expect(screen.getByRole("switch", { name: "Repeat reminders until viewed" })).toBeTruthy();
   });
 
-  it("auto-marks rendered unseen alerts after 1s visible & focused, cancels on blur/hidden, and never calls ack-all", async () => {
+  it("auto-marks only rendered unseen alerts after 1s visible & focused without touching other alerts, and cancels on blur/hidden", async () => {
     vi.useFakeTimers();
     const now = Date.now();
     const postSpy = vi.spyOn(client, "POST").mockResolvedValue(reply({}));

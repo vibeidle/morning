@@ -403,7 +403,7 @@ export { prepareChannel as "channel-prepare" };
 
 ## 5. Backend Runtime Primitives
 
-These three host primitives are exposed on global `morning.*` **only inside installed or built-in plugin code** (`tools`, `ui.server`, `hooks`, and plugin `script` rules). Ad-hoc `execute` scripts receive a permission denial.
+These host primitives are exposed on global `morning.*` **only inside installed or built-in plugin code** (`tools`, `ui.server`, `hooks`, and plugin `script` rules; `morning.notify.send` is additionally available in administrator-owned automation scripts). Ad-hoc `execute` scripts receive a permission denial.
 
 ### 5.1 `morning.http.fetch(url, options?)`
 
@@ -486,6 +486,38 @@ These three host primitives are exposed on global `morning.*` **only inside inst
   - Normal morning shutdown stops managed service processes while preserving `desired_state = "running"` so services resume automatically on the next startup. Disabling a plugin sets `desired_state = "stopped"`; uninstalling removes all service records.
   - Approved upgrades, version switches, and `autoApprove` updates refresh `approved_digest` in the same transaction and automatically resume services with `desired_state = "running"`; failed updates that roll back restore previously running services. Unapproved on-disk changes stop running services and mark `digestMismatch: true` until an administrator approves the new digest.
   - **Security boundary**: `approved_digest` pins the plugin package bundle itself (`plugin.json` and package files). It does **not** hash or verify external standalone executables referenced by `argv`.
+
+### 5.5 `morning.notify.send(input)`
+
+- **Permission & caller scope**: Requires the `notify` permission (and a writable context) inside installed or built-in plugin code, or execution inside an administrator-owned automation script. **Forbidden** inside hooks (`agent.prepare`, `tool.before`, `tool.after`, `message.before_send`) and ad-hoc `execute` scripts.
+- **Signature** (strict JSON object; unknown fields are rejected):
+
+  ```ts
+  const res = morning.notify.send({
+    title: string,                                // required, sanitized & truncated to 120 runes
+    summary?: string,                             // optional, sanitized & truncated to 300 runes
+    dedupKey?: string,                            // optional key suffix for 5m deduplication
+    link?: string,                                // optional relative in-app path starting with "/" (max 512 runes)
+    severity?: "info" | "warning" | "error",      // optional
+  });
+  ```
+
+- **Return shape**:
+
+  ```json
+  {
+    "sent": true,
+    "deduped": false,
+    "dedupKey": "custom:plugin.my-plugin:sla-1",
+    "dispatched": 1
+  }
+  ```
+
+  - `deduped`, `dedupKey`, and `dispatched` are omitted when empty/zero/false. When deduplicated within the 5-minute window, returns `{ sent: false, deduped: true, dedupKey }`.
+- **Rate limit, deduplication & dispatch**:
+  - **Rate limit**: Up to `10` calls per minute per caller (`ErrResourceExhausted` when exceeded).
+  - **Deduplication**: Explicit `dedupKey` values are scoped under `custom:plugin.<pkg>:` (or `custom:automation.<id>:` for admin automation scripts) and deduplicated for `5` minutes.
+  - **Dispatch**: Publishes a `system.custom_notification` event and delivers to configured Desktop app and IM consumers that have **Plugins & scripts** (`custom`) enabled, as well as any Webhook subscribed to `system.custom_notification`. Does not create operational alert rows.
 
 ## 6. Local Development, Auto-Management, and Detach/Fork Boundaries
 

@@ -331,23 +331,6 @@ func (s *Store) UpdateNotificationStateAck(
 	return updated, modified, err
 }
 
-// AckAllNotificationStates marks all currently unacknowledged alerts as acknowledged,
-// excluding any alert kinds listed in excludeKinds.
-func (s *Store) AckAllNotificationStates(ctx context.Context, acknowledgedAt time.Time, excludeKinds ...string) (int64, error) {
-	ts := sqltype.NormalizeTime(acknowledgedAt)
-	q := s.handle.Write().WithContext(ctx).
-		Model(&model.NotificationState{}).
-		Where("acknowledged_at IS NULL")
-	if len(excludeKinds) > 0 {
-		q = q.Where("kind NOT IN ?", excludeKinds)
-	}
-	res := q.Updates(map[string]any{
-		"acknowledged_at": ts,
-		"updated_at":      ts,
-	})
-	return res.RowsAffected, res.Error
-}
-
 // DeleteNotificationState removes an active operational alert and returns its prior row when deleted.
 func (s *Store) DeleteNotificationState(ctx context.Context, dedupKey string) (model.NotificationState, bool, error) {
 	var prev model.NotificationState

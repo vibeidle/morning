@@ -215,19 +215,6 @@ func TestNotificationHTTPAPI(t *testing.T) {
 			t.Fatalf("POST ack status = %d, body = %s", rec.Code, rec.Body.String())
 		}
 
-		rec = httptest.NewRecorder()
-		req = httptest.NewRequest(http.MethodPost, "/api/v1/notifications/alerts/ack-all", nil)
-		router.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("POST ack-all status = %d, body = %s", rec.Code, rec.Body.String())
-		}
-		var ackAllResp struct {
-			Data NotificationAckAllResp `json:"data"`
-		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &ackAllResp); err != nil || ackAllResp.Data.AcknowledgedCount != 1 {
-			t.Fatalf("unexpected ack-all resp: %+v (err=%v)", ackAllResp, err)
-		}
-
 		clearChBody, _ := json.Marshal(NotificationClearReq{DedupKey: chKey})
 		rec = httptest.NewRecorder()
 		req = httptest.NewRequest(http.MethodPost, "/api/v1/notifications/alerts/clear", bytes.NewReader(clearChBody))

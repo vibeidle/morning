@@ -3200,26 +3200,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/notifications/alerts/ack-all": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Acknowledge all active operational alerts
-         * @description Administrator only. Marks every currently unacknowledged operational alert as acknowledged.
-         */
-        post: operations["ackAllNotificationAlerts"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/notifications/alerts/clear": {
         parameters: {
             query?: never;
@@ -9526,9 +9506,6 @@ export interface components {
             id?: string;
             name?: string;
         };
-        "http.NotificationAckAllResp": {
-            acknowledgedCount?: number;
-        };
         "http.NotificationAckReq": {
             acknowledged?: boolean;
             dedupKey: string;
@@ -13157,14 +13134,6 @@ export interface components {
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.MorningResp"];
-            /** @description Message is an optional result description. */
-            message?: string;
-        };
-        "http.SuccessResp-http_NotificationAckAllResp": {
-            /** @description Code is "ok" on success. */
-            code: "ok";
-            /** @description Data is this endpoint's response data, omitted when absent. */
-            data?: components["schemas"]["http.NotificationAckAllResp"];
             /** @description Message is an optional result description. */
             message?: string;
         };
@@ -29248,53 +29217,6 @@ export interface operations {
             };
             /** @description Alert not found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Update failure */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-        };
-    };
-    ackAllNotificationAlerts: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.SuccessResp-http_NotificationAckAllResp"];
-                };
-            };
-            /** @description Invalid credentials */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["http.Response"];
-                };
-            };
-            /** @description Administrator required */
-            403: {
                 headers: {
                     [name: string]: unknown;
                 };

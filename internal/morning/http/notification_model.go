@@ -148,11 +148,6 @@ type NotificationAckReq struct {
 	SeenOccurredAt *time.Time `json:"seenOccurredAt,omitempty"`
 }
 
-// NotificationAckAllResp is returned by POST /api/v1/notifications/alerts/ack-all.
-type NotificationAckAllResp struct {
-	AcknowledgedCount int `json:"acknowledgedCount"`
-}
-
 // NotificationClearReq is the request body for POST /api/v1/notifications/alerts/clear.
 type NotificationClearReq struct {
 	DedupKey string `json:"dedupKey" binding:"required"`

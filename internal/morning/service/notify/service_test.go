@@ -486,7 +486,7 @@ func TestFaultDomainCascadeSuppressionB2AndB5(t *testing.T) {
 		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(ch.ID)})
 		snap, _ = svc.Alerts(ctx)
 		if snap.ActiveCount != 2 {
-			t.Fatalf("B-5: existing outbox_failed must be preserved alongside channel_offline, got %d", snap.ActiveCount)
+			t.Fatalf("existing outbox_failed alert must be preserved alongside channel_offline, got %d", snap.ActiveCount)
 		}
 
 		ev.reset()
@@ -518,17 +518,17 @@ func TestFaultDomainCascadeSuppressionB2AndB5(t *testing.T) {
 		})
 		alertEvs := ev.ofType(event.SystemAlert)
 		if len(alertEvs) != 1 {
-			t.Fatalf("B-2 recovery system.alert count = %d, want 1", len(alertEvs))
+			t.Fatalf("channel recovery system.alert count = %d, want 1", len(alertEvs))
 		}
 		var payload model.NotificationEventPayload
 		if err := json.Unmarshal(alertEvs[0].Data, &payload); err != nil {
 			t.Fatalf("unmarshal recovery: %v", err)
 		}
 		if !payload.Recovery || payload.SuppressedCount != 3 || payload.Link != "/outbox?status=failed&channelID="+string(ch.ID) {
-			t.Fatalf("B-2 recovery payload = %+v", payload)
+			t.Fatalf("channel recovery payload with suppressed failures = %+v", payload)
 		}
 		if !strings.Contains(payload.Summary, "3") {
-			t.Fatalf("B-2 recovery summary = %q, want count 3", payload.Summary)
+			t.Fatalf("channel recovery summary = %q, want suppressed failure count 3", payload.Summary)
 		}
 	})
 }
@@ -573,19 +573,6 @@ func TestBurstWindowAndSameTickSweepDigest(t *testing.T) {
 		}
 		if ev.count(event.SystemAlert) != 1 || ev.count(event.SystemNotificationDesktop) != 1 {
 			t.Fatalf("same-tick sweep digest counts: alert=%d desktop=%d, want 1/1", ev.count(event.SystemAlert), ev.count(event.SystemNotificationDesktop))
-		}
-
-		acked, err := svc.AckAll(ctx)
-		if err != nil || acked != 3 {
-			t.Fatalf("AckAll = (%d, %v), want 3", acked, err)
-		}
-		ev.reset()
-		clk.Advance(24 * time.Hour)
-		if err := svc.Sweep(ctx); err != nil {
-			t.Fatalf("Sweep +30h after AckAll: %v", err)
-		}
-		if ev.count(event.SystemAlert) != 0 {
-			t.Fatalf("AckAll must stop all reminders, got %d", ev.count(event.SystemAlert))
 		}
 	})
 }
@@ -680,10 +667,10 @@ func TestSweepReconcilesSourceDeletionDisabledAndMissedRecoveryAndB1Outbox(t *te
 			t.Fatalf("mark outbox target done: %v", err)
 		}
 		if err := svc.Sweep(ctx); err != nil {
-			t.Fatalf("Sweep B-1: %v", err)
+			t.Fatalf("Sweep after outbox targets resolved: %v", err)
 		}
 		if h, _ := svc.Alerts(ctx); h.ActiveCount != 0 {
-			t.Fatalf("B-1 outbox_failed must auto-resolve once no ordinary failed targets remain, got %d", h.ActiveCount)
+			t.Fatalf("outbox_failed must auto-resolve once no ordinary failed targets remain, got %d", h.ActiveCount)
 		}
 	})
 }

@@ -11572,14 +11572,6 @@
                 },
                 "type": "object"
             },
-            "http.NotificationAckAllResp": {
-                "properties": {
-                    "acknowledgedCount": {
-                        "type": "integer"
-                    }
-                },
-                "type": "object"
-            },
             "http.NotificationAckReq": {
                 "properties": {
                     "acknowledged": {
@@ -23309,30 +23301,6 @@
                     },
                     "data": {
                         "$ref": "#/components/schemas/http.MorningResp",
-                        "description": "Data is this endpoint's response data, omitted when absent."
-                    },
-                    "message": {
-                        "description": "Message is an optional result description.",
-                        "type": "string"
-                    }
-                },
-                "required": [
-                    "code"
-                ],
-                "type": "object"
-            },
-            "http.SuccessResp-http_NotificationAckAllResp": {
-                "properties": {
-                    "code": {
-                        "description": "Code is \"ok\" on success.",
-                        "enum": [
-                            "ok"
-                        ],
-                        "example": "ok",
-                        "type": "string"
-                    },
-                    "data": {
-                        "$ref": "#/components/schemas/http.NotificationAckAllResp",
                         "description": "Data is this endpoint's response data, omitted when absent."
                     },
                     "message": {
@@ -51183,66 +51151,6 @@
                     }
                 ],
                 "summary": "Acknowledge or unacknowledge an operational alert",
-                "tags": [
-                    "System"
-                ]
-            }
-        },
-        "/api/v1/notifications/alerts/ack-all": {
-            "post": {
-                "description": "Administrator only. Marks every currently unacknowledged operational alert as acknowledged.",
-                "operationId": "ackAllNotificationAlerts",
-                "responses": {
-                    "200": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/http.SuccessResp-http_NotificationAckAllResp"
-                                }
-                            }
-                        },
-                        "description": "OK"
-                    },
-                    "401": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/http.Response"
-                                }
-                            }
-                        },
-                        "description": "Invalid credentials"
-                    },
-                    "403": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/http.Response"
-                                }
-                            }
-                        },
-                        "description": "Administrator required"
-                    },
-                    "default": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/http.Response"
-                                }
-                            }
-                        },
-                        "description": "Update failure"
-                    }
-                },
-                "security": [
-                    {
-                        "BearerAuth": []
-                    },
-                    {
-                        "CookieAuth": []
-                    }
-                ],
-                "summary": "Acknowledge all active operational alerts",
                 "tags": [
                     "System"
                 ]

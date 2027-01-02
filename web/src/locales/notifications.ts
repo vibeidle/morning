@@ -59,7 +59,7 @@ export const notificationsEnglish = {
 
   // B2 Notifications page
   desktopTitle: "Desktop app notifications",
-  desktopDeniedError: "Notifications are blocked. Allow Morning in system settings.",
+  desktopDeniedError: "Notifications are blocked. Allow morning in system settings.",
   desktopTestSent: "Test notification sent",
   desktopTestBrowserHint: "Sent. Check the desktop app.",
   soundTitle: "Sound",
@@ -203,7 +203,7 @@ export const notificationsChinese: typeof notificationsEnglish = {
 
   // B2 Notifications page
   desktopTitle: "桌面应用通知",
-  desktopDeniedError: "系统未允许 Morning 发送通知，请在系统设置中开启",
+  desktopDeniedError: "系统未允许 morning 发送通知，请在系统设置中开启",
   desktopTestSent: "测试通知已发送",
   desktopTestBrowserHint: "已发送，请在桌面应用中查看",
   soundTitle: "提示音",

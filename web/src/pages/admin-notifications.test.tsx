@@ -317,7 +317,7 @@ describe("AdminNotificationsPage (B2 v4)", () => {
     await screen.findByRole("switch", { name: "桌面应用通知" });
 
     fireEvent.click(screen.getByRole("button", { name: "发送测试：桌面应用通知" }));
-    expect(await screen.findByText("系统未允许 Morning 发送通知，请在系统设置中开启")).toBeTruthy();
+    expect(await screen.findByText("系统未允许 morning 发送通知，请在系统设置中开启")).toBeTruthy();
   });
 
   it("loads 5 deliveries initially and 20 on Load more, hides category/seconds, and renders muted text vs problem badges", async () => {

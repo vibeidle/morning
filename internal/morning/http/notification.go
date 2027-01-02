@@ -21,7 +21,6 @@ type NotificationService interface {
 	Test(context.Context, string) (model.NotificationTestResult, error)
 	Alerts(context.Context) (model.NotificationAlertsSnapshot, error)
 	Ack(context.Context, string, bool, *time.Time) (model.NotificationAlert, error)
-	AckAll(context.Context) (int64, error)
 	Clear(context.Context, string) (bool, error)
 	Deliveries(context.Context, base.NotificationDeliveryID, int) (model.NotificationDeliveriesPage, error)
 }
@@ -35,7 +34,6 @@ func (s *Service) initNotificationRouter(api *gin.RouterGroup) {
 	group.GET("/alerts/config", s.handleGetNotificationAlertConfig)
 	group.PUT("/alerts/config", s.handleUpdateNotificationAlertConfig)
 	group.POST("/alerts/ack", s.handleAckNotificationAlert)
-	group.POST("/alerts/ack-all", s.handleAckAllNotificationAlerts)
 	group.POST("/alerts/clear", s.handleClearNotificationAlert)
 	group.GET("/deliveries", s.handleListNotificationDeliveries)
 }
@@ -247,29 +245,6 @@ func (s *Service) handleAckNotificationAlert(c *gin.Context) {
 		return
 	}
 	basehttp.Success(c, notificationAlertResp(updated))
-}
-
-// handleAckAllNotificationAlerts acknowledges all currently unacknowledged operational alerts.
-//
-//	@Summary		Acknowledge all active operational alerts
-//	@Description	Administrator only. Marks every currently unacknowledged operational alert as acknowledged.
-//	@ID				ackAllNotificationAlerts
-//	@Tags			System
-//	@Produce		json
-//	@Success		200		{object}	SuccessResp[NotificationAckAllResp]
-//	@Failure		401		{object}	basehttp.Response	"Invalid credentials"
-//	@Failure		403		{object}	basehttp.Response	"Administrator required"
-//	@Failure		default	{object}	basehttp.Response	"Update failure"
-//	@Security		BearerAuth
-//	@Security		CookieAuth
-//	@Router			/api/v1/notifications/alerts/ack-all [post]
-func (s *Service) handleAckAllNotificationAlerts(c *gin.Context) {
-	count, err := s.notifications.AckAll(c.Request.Context())
-	if err != nil {
-		basehttp.Fail(c, err)
-		return
-	}
-	basehttp.Success(c, NotificationAckAllResp{AcknowledgedCount: int(count)})
 }
 
 // handleClearNotificationAlert clears an event-based operational alert.

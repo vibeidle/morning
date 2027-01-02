@@ -126,9 +126,9 @@ func TestAlertConfigDefaultsPartialMergeAndFallbacks(t *testing.T) {
 	})
 }
 
-// TestAlertConfigDisableReenableAckAllAndBurst verifies disabling hides and silences without deleting rows,
-// re-enabling restores state and notifies unnotified rows once, AckAll skips hidden kinds, and burst flushing skips disabled kinds.
-func TestAlertConfigDisableReenableAckAllAndBurst(t *testing.T) {
+// TestAlertConfigDisableReenableAndBurst verifies disabling hides and silences without deleting rows,
+// re-enabling restores state and notifies unnotified rows once, and burst flushing skips disabled kinds.
+func TestAlertConfigDisableReenableAndBurst(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		ctx := t.Context()
@@ -200,11 +200,6 @@ func TestAlertConfigDisableReenableAckAllAndBurst(t *testing.T) {
 		svc.OnWebhookDropRecorded(ctx, wh.ID)
 		clk.Advance(15 * time.Second)
 		svc.FlushAlertBurst(ctx)
-
-		ackedCount, err := svc.AckAll(ctx)
-		if err != nil || ackedCount != 1 {
-			t.Fatalf("AckAll while channelOffline disabled = (%d, %v), want 1 (only webhook_drop)", ackedCount, err)
-		}
 		ev.reset()
 
 		cfg.ChannelOffline.Enabled = true
@@ -212,8 +207,8 @@ func TestAlertConfigDisableReenableAckAllAndBurst(t *testing.T) {
 			t.Fatalf("re-enable channelOffline: %v", err)
 		}
 		snap, err := svc.Alerts(ctx)
-		if err != nil || snap.ActiveCount != 3 || snap.UnacknowledgedCount != 1 {
-			t.Fatalf("Alerts after re-enable = (%+v, %v), want active=3 unacked=1", snap, err)
+		if err != nil || snap.ActiveCount != 3 || snap.UnacknowledgedCount != 2 {
+			t.Fatalf("Alerts after re-enable = (%+v, %v), want active=3 unacked=2", snap, err)
 		}
 		byKey := map[string]model.NotificationAlert{}
 		for _, it := range snap.Items {
@@ -225,7 +220,7 @@ func TestAlertConfigDisableReenableAckAllAndBurst(t *testing.T) {
 		}
 		gotB := byKey["ops:channel_offline:"+string(chB.ID)]
 		if gotB.AcknowledgedAt != nil {
-			t.Fatalf("B was wrongly acknowledged by AckAll while hidden: %+v", gotB)
+			t.Fatalf("B should remain unacknowledged after re-enable: %+v", gotB)
 		}
 		if _, existsC := byKey["ops:channel_offline:"+string(chC.ID)]; existsC {
 			t.Fatalf("C should have been removed on recovery while disabled")
@@ -549,95 +544,7 @@ func (c *barrierChannels) GetSession(context.Context, base.ChannelID, string) (m
 	return model.Session{}, errors.ErrNotFound
 }
 
-// TestAlertConfigAckAllConcurrentWithDisableDoesNotAckHidden verifies M1: AckAll serializes with UpdateAlertConfig
-// so a newly hidden alert created after disabling its kind is never acknowledged by an overlapping AckAll.
-func TestAlertConfigAckAllConcurrentWithDisableDoesNotAckHidden(t *testing.T) {
-	t.Parallel()
-	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
-		ctx := t.Context()
-		t0 := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
-		clk := newFakeClock(t0)
-		ev := &fakeEvents{}
-
-		var armClock atomic.Bool
-		inClock := make(chan struct{})
-		releaseClock := make(chan struct{})
-		wrappedClock := func() time.Time {
-			if armClock.CompareAndSwap(true, false) {
-				close(inClock)
-				<-releaseClock
-			}
-			return clk.Now()
-		}
-
-		svc := notify.New(store, ev, notify.Options{
-			Clock:         wrappedClock,
-			BurstWindow:   15 * time.Second,
-			DisableTimers: true,
-		})
-
-		chA := createTestChannel(t, store, "Channel A", "telegram")
-		chB := createTestChannel(t, store, "Channel B", "slack")
-
-		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(chA.ID)})
-		clk.Advance(15 * time.Second)
-		svc.FlushAlertBurst(ctx)
-		ev.reset()
-
-		armClock.Store(true)
-		ackDone := make(chan error, 1)
-		go func() {
-			_, err := svc.AckAll(ctx)
-			ackDone <- err
-		}()
-		<-inClock
-
-		cfg := model.DefaultNotificationAlertConfig()
-		cfg.ChannelOffline.Enabled = false
-		if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
-			t.Fatalf("disable channelOffline: %v", err)
-		}
-		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(chB.ID)})
-		if snap, _ := svc.Alerts(ctx); snap.ActiveCount != 0 {
-			t.Fatalf("Alerts while disabled = %+v, want 0", snap)
-		}
-
-		close(releaseClock)
-		if err := <-ackDone; err != nil {
-			t.Fatalf("AckAll: %v", err)
-		}
-
-		rowB, err := store.NotificationState(ctx, "ops:channel_offline:"+string(chB.ID))
-		if err != nil {
-			t.Fatalf("NotificationState(chB): %v", err)
-		}
-		if rowB.AcknowledgedAt != nil {
-			t.Fatalf("hidden alert B was wrongly acknowledged: acknowledged_at=%v", rowB.AcknowledgedAt)
-		}
-
-		ev.reset()
-		cfg.ChannelOffline.Enabled = true
-		if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
-			t.Fatalf("re-enable channelOffline: %v", err)
-		}
-		snap, err := svc.Alerts(ctx)
-		if err != nil || snap.ActiveCount != 2 || snap.UnacknowledgedCount < 1 {
-			t.Fatalf("Alerts after re-enable = (%+v, %v), want active=2 and B unacknowledged", snap, err)
-		}
-		for _, it := range snap.Items {
-			if it.SourceID == string(chB.ID) && it.AcknowledgedAt != nil {
-				t.Fatalf("B should remain unacknowledged after re-enable: %+v", it)
-			}
-		}
-		clk.Advance(15 * time.Second)
-		svc.FlushAlertBurst(ctx)
-		if ev.count(event.SystemAlert) != 1 || ev.count(event.SystemNotificationDesktop) != 1 {
-			t.Fatalf("re-enable burst for B emitted alert=%d desktop=%d, want 1 each", ev.count(event.SystemAlert), ev.count(event.SystemNotificationDesktop))
-		}
-	})
-}
-
-// TestAlertConfigReopenFirstDeliveryDedup verifies M2: reopening a disabled kind emits the first notification
+// TestAlertConfigReopenFirstDeliveryDedup verifies that reopening a disabled kind emits the first notification
 // strictly once even when Sweep or FlushOutboxWindow runs before FlushAlertBurst.
 func TestAlertConfigReopenFirstDeliveryDedup(t *testing.T) {
 	t.Parallel()
@@ -744,7 +651,7 @@ func TestAlertConfigReopenFirstDeliveryDedup(t *testing.T) {
 	})
 }
 
-// TestAlertConfigDisableWhileSweepInIsOnline verifies M3: disabling a kind while Sweep is paused in IsOnline
+// TestAlertConfigDisableWhileSweepInIsOnline verifies that disabling a kind while Sweep is paused in IsOnline
 // stops Sweep from emitting reminders or including the disabled kind in a digest.
 func TestAlertConfigDisableWhileSweepInIsOnline(t *testing.T) {
 	t.Parallel()
@@ -869,7 +776,7 @@ func TestAlertConfigDisableWhileSweepInIsOnline(t *testing.T) {
 	})
 }
 
-// TestAlertConfigUpdateCompletesRecalculationAfterCallerCancel verifies N1: once alert_config is persisted,
+// TestAlertConfigUpdateCompletesRecalculationAfterCallerCancel verifies that once alert_config is persisted,
 // automation recalculation and health publication complete even if the caller context cancels immediately.
 func TestAlertConfigUpdateCompletesRecalculationAfterCallerCancel(t *testing.T) {
 	t.Parallel()
@@ -895,8 +802,8 @@ func TestAlertConfigUpdateCompletesRecalculationAfterCallerCancel(t *testing.T) 
 			DisableTimers: true,
 		})
 
-		auto1 := createTestAutomationForAlert(t, store, "Rule N1 First", true, "", clk.Now())
-		auto2 := createTestAutomationForAlert(t, store, "Rule N1 Second", true, "", clk.Now())
+		auto1 := createTestAutomationForAlert(t, store, "Rule Recalc First", true, "", clk.Now())
+		auto2 := createTestAutomationForAlert(t, store, "Rule Recalc Second", true, "", clk.Now())
 		for range 4 {
 			addTestAutomationRun(t, store, clk, auto1, "failed")
 			addTestAutomationRun(t, store, clk, auto2, "failed")
@@ -928,7 +835,7 @@ func TestAlertConfigUpdateCompletesRecalculationAfterCallerCancel(t *testing.T) 
 	})
 }
 
-// TestAlertConfigB6NewFailureReopensSeenAlertAndResumesCooldownReminder verifies B-6 end-to-end:
+// TestAlertConfigB6NewFailureReopensSeenAlertAndResumesCooldownReminder verifies end-to-end that
 // a seen automation/outbox alert becomes unseen again on a newer failure and reminds after cooldown,
 // while suppressed outbox failures during channel_offline keep the offline alert seen.
 func TestAlertConfigB6NewFailureReopensSeenAlertAndResumesCooldownReminder(t *testing.T) {
@@ -944,7 +851,7 @@ func TestAlertConfigB6NewFailureReopensSeenAlertAndResumesCooldownReminder(t *te
 			DisableTimers: true,
 		})
 
-		auto := createTestAutomationForAlert(t, store, "Rule B6 E2E", true, "", clk.Now())
+		auto := createTestAutomationForAlert(t, store, "Rule Reopen E2E", true, "", clk.Now())
 		for range 3 {
 			rid := addTestAutomationRun(t, store, clk, auto, "failed")
 			svc.HandleEvent(ctx, event.Event{Type: event.RunFinished, Data: mustJSON(t, model.RunFinished{RunID: rid, AutomationID: string(auto.ID), Status: "failed"})})
@@ -978,7 +885,7 @@ func TestAlertConfigB6NewFailureReopensSeenAlertAndResumesCooldownReminder(t *te
 			t.Fatalf("Sweep after 24h cooldown on newly unseen alert emitted %d alerts, want 1", ev.count(event.SystemAlert))
 		}
 
-		ch := createTestChannel(t, store, "Offline B6", "telegram")
+		ch := createTestChannel(t, store, "Offline Reopen", "telegram")
 		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(ch.ID)})
 		clk.Advance(15 * time.Second)
 		svc.FlushAlertBurst(ctx)
@@ -1005,7 +912,7 @@ func TestAlertConfigB6NewFailureReopensSeenAlertAndResumesCooldownReminder(t *te
 	})
 }
 
-// TestAlertConfigM2LateAckCannotHideNewFailureOrDisabledKind verifies M2:
+// TestAlertConfigM2LateAckCannotHideNewFailureOrDisabledKind verifies that:
 // (1) a stale ACK carrying an older seenOccurredAt cannot acknowledge a newer failure or suppress reminders;
 // (2) an ACK arriving while an alert kind is disabled cannot mark the hidden alert seen.
 func TestAlertConfigM2LateAckCannotHideNewFailureOrDisabledKind(t *testing.T) {
@@ -1024,7 +931,7 @@ func TestAlertConfigM2LateAckCannotHideNewFailureOrDisabledKind(t *testing.T) {
 				DisableTimers: true,
 			})
 
-			auto := createTestAutomationForAlert(t, store, "Rule M2 Newer", true, "", clk.Now())
+			auto := createTestAutomationForAlert(t, store, "Rule Newer Failure", true, "", clk.Now())
 			for range 3 {
 				clk.Advance(time.Second)
 				rid := addTestAutomationRun(t, store, clk, auto, "failed")
@@ -1092,7 +999,7 @@ func TestAlertConfigM2LateAckCannotHideNewFailureOrDisabledKind(t *testing.T) {
 				DisableTimers: true,
 			})
 
-			auto := createTestAutomationForAlert(t, store, "Rule M2 Disabled", true, "", clk.Now())
+			auto := createTestAutomationForAlert(t, store, "Rule Disabled Kind", true, "", clk.Now())
 			for range 3 {
 				clk.Advance(time.Second)
 				rid := addTestAutomationRun(t, store, clk, auto, "failed")
@@ -1144,7 +1051,7 @@ func TestAlertConfigM2LateAckCannotHideNewFailureOrDisabledKind(t *testing.T) {
 	})
 }
 
-// TestAlertConfigM5DelayedRunFinishedUsesPersistedFinishedAtAndPreservesAck verifies M5:
+// TestAlertConfigM5DelayedRunFinishedUsesPersistedFinishedAtAndPreservesAck verifies that
 // when UpdateAlertConfig recalculates a persisted 3rd failure before its RunFinished event is
 // consumed, acknowledging it and later delivering the delayed RunFinished(Time=FinishedAt) keeps
 // acknowledged_at intact, while a genuine 4th failure clears acknowledged_at.
@@ -1161,7 +1068,7 @@ func TestAlertConfigM5DelayedRunFinishedUsesPersistedFinishedAtAndPreservesAck(t
 			DisableTimers: true,
 		})
 
-		auto := createTestAutomationForAlert(t, store, "Rule M5 Delayed", true, "", clk.Now())
+		auto := createTestAutomationForAlert(t, store, "Rule Delayed Finish", true, "", clk.Now())
 		for range 2 {
 			clk.Advance(time.Second)
 			rid := addTestAutomationRun(t, store, clk, auto, "failed")
