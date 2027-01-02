@@ -22,6 +22,7 @@ describe("SourceAvatar shared IntersectionObserver", () => {
     class FakeIntersectionObserver implements IntersectionObserver {
       readonly root = null;
       readonly rootMargin = "200px";
+      readonly scrollMargin = "0px";
       readonly thresholds = [0];
       constructor(cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
         instances += 1;
