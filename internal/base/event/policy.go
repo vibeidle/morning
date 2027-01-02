@@ -138,7 +138,9 @@ var builtinEventOrder = [...]string{
 	PluginChanged,
 	PluginConfigChanged,
 	PluginViewEvent,
-	SystemNotification,
+	SystemAlert,
+	SystemAttentionReminder,
+	SystemCustomNotification,
 }
 
 var (

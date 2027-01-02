@@ -975,6 +975,11 @@ const adminSystemRoute = createRoute({
   path: "/admin/system",
   component: lazyRouteComponent(() => import("@/pages/admin-system")),
 });
+const adminAlertsRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/admin/alerts",
+  component: lazyRouteComponent(() => import("@/pages/admin-alerts")),
+});
 const adminNotificationsRoute = createRoute({
   getParentRoute: () => settingsAdminRoute,
   path: "/admin/notifications",
@@ -1042,6 +1047,7 @@ const routeTree = rootRoute.addChildren([
         adminStorageNewRoute,
         adminStorageEditRoute,
         adminSystemRoute,
+        adminAlertsRoute,
         adminNotificationsRoute,
         pluginsInstalledRoute,
         pluginsDiscoverRoute,

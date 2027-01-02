@@ -20,6 +20,7 @@ import (
 	"github.com/vibeidle/morning/internal/morning/model"
 	"github.com/vibeidle/morning/internal/morning/service/notify"
 	"github.com/vibeidle/morning/pkg/database"
+	"github.com/vibeidle/morning/pkg/database/sqltype"
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
@@ -68,12 +69,12 @@ func TestNotificationHTTPAPI(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &cfgResp); err != nil {
 			t.Fatalf("unmarshal config: %v", err)
 		}
-		if !cfgResp.Data.Config.DesktopEnabled || cfgResp.Data.Config.IMEnabled || !cfgResp.Data.DesktopSupported {
+		if !cfgResp.Data.Config.Desktop.Enabled || cfgResp.Data.Config.IM.Enabled || !cfgResp.Data.DesktopSupported {
 			t.Fatalf("unexpected default config: %+v", cfgResp.Data)
 		}
 
 		badCfg := cfgResp.Data.Config
-		badCfg.IMEnabled = true
+		badCfg.IM.Enabled = true
 		body, _ := json.Marshal(badCfg)
 		rec = httptest.NewRecorder()
 		req = httptest.NewRequest(http.MethodPut, "/api/v1/notifications/config", bytes.NewReader(body))
@@ -83,13 +84,22 @@ func TestNotificationHTTPAPI(t *testing.T) {
 			t.Fatalf("PUT invalid IM config status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
 		}
 
-		testBody, _ := json.Marshal(NotificationTestReq{Channel: "webhook"})
+		webhookTestBody, _ := json.Marshal(NotificationTestReq{Channel: "webhook"})
 		rec = httptest.NewRecorder()
-		req = httptest.NewRequest(http.MethodPost, "/api/v1/notifications/test", bytes.NewReader(testBody))
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/notifications/test", bytes.NewReader(webhookTestBody))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST test webhook status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
+		}
+
+		desktopTestBody, _ := json.Marshal(NotificationTestReq{Channel: "desktop"})
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/notifications/test", bytes.NewReader(desktopTestBody))
 		req.Header.Set("Content-Type", "application/json")
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
-			t.Fatalf("POST test status = %d, body = %s", rec.Code, rec.Body.String())
+			t.Fatalf("POST test desktop status = %d, body = %s", rec.Code, rec.Body.String())
 		}
 		var testResp struct {
 			Data NotificationTestResp `json:"data"`
@@ -115,36 +125,82 @@ func TestNotificationHTTPAPI(t *testing.T) {
 		ch, _ := store.SaveInfo(ctx, model.Channel{ID: base.NewChannelID(), MorningID: m.ID, Name: "bot", ChannelType: "telegram", AccountID: "acct"})
 		notifySvc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(ch.ID)})
 
-		rec = httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/notifications/health", nil))
-		var healthResp struct {
-			Data NotificationHealthResp `json:"data"`
+		emptyJSON, _ := sqltype.ParseJSON([]byte(`{}`))
+		wh := model.Webhook{
+			ID:       base.NewWebhookID(),
+			Name:     "ops-relay",
+			URL:      "https://example.test/hook",
+			Secret:   "whsec_dGVzdA==",
+			Scope:    emptyJSON,
+			Events:   sqltype.StringList{event.SystemAlert},
+			Status:   "enabled",
+			Metadata: emptyJSON,
 		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &healthResp); err != nil || healthResp.Data.ActiveCount != 1 {
-			t.Fatalf("unexpected health: %+v (err=%v)", healthResp, err)
+		if err := store.SaveWebhook(ctx, &wh, true); err != nil {
+			t.Fatalf("SaveWebhook: %v", err)
 		}
-		dedupKey := healthResp.Data.Items[0].DedupKey
+		_ = store.RecordWebhookDropWindow(ctx, wh.ID, t0.Add(-time.Minute), t0, 4)
+		notifySvc.OnWebhookDropRecorded(ctx, wh.ID)
 
-		muteBody, _ := json.Marshal(map[string]any{"dedupKey": dedupKey, "durationHours": 24})
 		rec = httptest.NewRecorder()
-		req = httptest.NewRequest(http.MethodPost, "/api/v1/notifications/states/mute", bytes.NewReader(muteBody))
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/notifications/alerts", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET alerts status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var alertsResp struct {
+			Data NotificationAlertsResp `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &alertsResp); err != nil || alertsResp.Data.ActiveCount != 2 || alertsResp.Data.UnacknowledgedCount != 2 {
+			t.Fatalf("unexpected alerts: %+v (err=%v)", alertsResp, err)
+		}
+
+		chKey := "ops:channel_offline:" + string(ch.ID)
+		whKey := "ops:webhook_drop:" + string(wh.ID)
+
+		ackedTrue := true
+		ackBody, _ := json.Marshal(NotificationAckReq{DedupKey: chKey, Acknowledged: &ackedTrue})
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/notifications/alerts/ack", bytes.NewReader(ackBody))
 		req.Header.Set("Content-Type", "application/json")
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
-			t.Fatalf("POST mute status = %d, body = %s", rec.Code, rec.Body.String())
+			t.Fatalf("POST ack status = %d, body = %s", rec.Code, rec.Body.String())
 		}
 
-		dismissBody, _ := json.Marshal(map[string]any{"dedupKey": dedupKey})
 		rec = httptest.NewRecorder()
-		req = httptest.NewRequest(http.MethodPost, "/api/v1/notifications/states/dismiss", bytes.NewReader(dismissBody))
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/notifications/alerts/ack-all", nil)
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST ack-all status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var ackAllResp struct {
+			Data NotificationAckAllResp `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &ackAllResp); err != nil || ackAllResp.Data.AcknowledgedCount != 1 {
+			t.Fatalf("unexpected ack-all resp: %+v (err=%v)", ackAllResp, err)
+		}
+
+		clearChBody, _ := json.Marshal(NotificationClearReq{DedupKey: chKey})
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/notifications/alerts/clear", bytes.NewReader(clearChBody))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST clear channel_offline status = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
+		}
+
+		clearWhBody, _ := json.Marshal(NotificationClearReq{DedupKey: whKey})
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/notifications/alerts/clear", bytes.NewReader(clearWhBody))
 		req.Header.Set("Content-Type", "application/json")
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
-			t.Fatalf("POST dismiss status = %d, body = %s", rec.Code, rec.Body.String())
+			t.Fatalf("POST clear webhook_drop status = %d, body = %s", rec.Code, rec.Body.String())
 		}
-		snap, _ := notifySvc.Health(ctx)
-		if snap.ActiveCount != 0 {
-			t.Fatalf("activeCount after dismiss = %d, want 0", snap.ActiveCount)
+
+		snap, _ := notifySvc.Alerts(ctx)
+		if snap.ActiveCount != 1 || snap.Items[0].DedupKey != chKey {
+			t.Fatalf("alerts after clear = %+v, want only channel_offline", snap)
 		}
 	})
 }
@@ -185,31 +241,31 @@ func TestNotificationHTTPConfigIMTargetValidation(t *testing.T) {
 		}
 
 		valid := notificationConfigResp(model.NotificationConfigView{Config: model.DefaultNotificationConfig()}).Config
-		valid.IMEnabled = true
-		valid.IMPrimary = &NotificationIMTargetDTO{ChannelID: string(onlineCh.ID), SessionID: "s_valid"}
+		valid.IM.Enabled = true
+		valid.IM.Primary = &NotificationIMTargetDTO{ChannelID: string(onlineCh.ID), SessionID: "s_valid"}
 		if rec := putCfg(valid); rec.Code != http.StatusOK {
 			t.Fatalf("valid online session PUT = %d (%s), want 200", rec.Code, rec.Body.String())
 		}
 
 		tooLong := valid
-		tooLong.IMPrimary = &NotificationIMTargetDTO{ChannelID: string(onlineCh.ID), SessionID: strings.Repeat("a", 513)}
+		tooLong.IM.Primary = &NotificationIMTargetDTO{ChannelID: string(onlineCh.ID), SessionID: strings.Repeat("a", 513)}
 		if rec := putCfg(tooLong); rec.Code != http.StatusBadRequest {
 			t.Fatalf("513-char sessionID PUT = %d (%s), want 400", rec.Code, rec.Body.String())
 		}
 
 		unknownOnline := valid
-		unknownOnline.IMPrimary = &NotificationIMTargetDTO{ChannelID: string(onlineCh.ID), SessionID: "s_unknown"}
+		unknownOnline.IM.Primary = &NotificationIMTargetDTO{ChannelID: string(onlineCh.ID), SessionID: "s_unknown"}
 		if rec := putCfg(unknownOnline); rec.Code != http.StatusBadRequest {
 			t.Fatalf("online NotFound session PUT = %d (%s), want 400", rec.Code, rec.Body.String())
 		}
 
 		saved, err := notifySvc.Config(ctx)
-		if err != nil || saved.IMPrimary == nil || saved.IMPrimary.SessionID != "s_valid" {
+		if err != nil || saved.IM.Primary == nil || saved.IM.Primary.SessionID != "s_valid" {
 			t.Fatalf("rejected PUTs mutated previous config: %+v (%v)", saved, err)
 		}
 
 		offlineAllowed := valid
-		offlineAllowed.IMPrimary = &NotificationIMTargetDTO{ChannelID: string(offlineCh.ID), SessionID: "s_cached"}
+		offlineAllowed.IM.Primary = &NotificationIMTargetDTO{ChannelID: string(offlineCh.ID), SessionID: "s_cached"}
 		if rec := putCfg(offlineAllowed); rec.Code != http.StatusOK {
 			t.Fatalf("offline channel session PUT = %d (%s), want 200", rec.Code, rec.Body.String())
 		}
@@ -253,11 +309,10 @@ func TestNotificationHTTPDisableIMWithInvalidOrDeletedTargets(t *testing.T) {
 		}
 
 		initial := notificationConfigResp(model.NotificationConfigView{Config: model.DefaultNotificationConfig()}).Config
-		initial.DesktopEnabled = false
-		initial.WebhookEnabled = false
-		initial.IMEnabled = true
-		initial.IMPrimary = &NotificationIMTargetDTO{ChannelID: string(primaryCh.ID), SessionID: "s1"}
-		initial.IMFallback = &NotificationIMTargetDTO{ChannelID: string(fallbackCh.ID), SessionID: "s52"}
+		initial.Desktop.Enabled = false
+		initial.IM.Enabled = true
+		initial.IM.Primary = &NotificationIMTargetDTO{ChannelID: string(primaryCh.ID), SessionID: "s1"}
+		initial.IM.Fallback = &NotificationIMTargetDTO{ChannelID: string(fallbackCh.ID), SessionID: "s52"}
 		if rec := putCfg(initial); rec.Code != http.StatusOK {
 			t.Fatalf("initial valid IM PUT = %d (%s), want 200", rec.Code, rec.Body.String())
 		}
@@ -265,13 +320,13 @@ func TestNotificationHTTPDisableIMWithInvalidOrDeletedTargets(t *testing.T) {
 		delete(stubCh.sessions, string(primaryCh.ID)+":s1")
 
 		disableReq := initial
-		disableReq.IMEnabled = false
+		disableReq.IM.Enabled = false
 		if rec := putCfg(disableReq); rec.Code != http.StatusOK {
 			t.Fatalf("disable IM with missing online session PUT = %d (%s), want 200", rec.Code, rec.Body.String())
 		}
 		saved, err := notifySvc.Config(ctx)
-		if err != nil || saved.IMEnabled || saved.IMPrimary == nil || saved.IMPrimary.SessionID != "s1" {
-			t.Fatalf("saved config after disable = (%+v, %v), want imEnabled=false preserving target", saved, err)
+		if err != nil || saved.IM.Enabled || saved.IM.Primary == nil || saved.IM.Primary.SessionID != "s1" {
+			t.Fatalf("saved config after disable = (%+v, %v), want im.enabled=false preserving target", saved, err)
 		}
 		if res, err := notifySvc.SendCustom(ctx, "plugin.monitor", model.NotificationSendInput{Title: "Silent check"}); err != nil || res.Sent || res.Dispatched != 0 {
 			t.Fatalf("SendCustom while IM disabled = (%+v, %v), want Sent=false Dispatched=0", res, err)

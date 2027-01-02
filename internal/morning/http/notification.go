@@ -11,14 +11,15 @@ import (
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-// NotificationService provides unified notification configuration, operational health, and delivery history.
+// NotificationService provides independent notification consumer configuration, operational alerts, and delivery history.
 type NotificationService interface {
 	ConfigView(context.Context) (model.NotificationConfigView, error)
 	UpdateConfig(context.Context, model.NotificationConfig) (model.NotificationConfigView, error)
 	Test(context.Context, string) (model.NotificationTestResult, error)
-	Health(context.Context) (model.NotificationHealthSnapshot, error)
-	Mute(context.Context, string, int) (model.NotificationState, error)
-	Dismiss(context.Context, string) (bool, error)
+	Alerts(context.Context) (model.NotificationAlertsSnapshot, error)
+	Ack(context.Context, string, bool) (model.NotificationAlert, error)
+	AckAll(context.Context) (int64, error)
+	Clear(context.Context, string) (bool, error)
 	Deliveries(context.Context, base.NotificationDeliveryID, int) (model.NotificationDeliveriesPage, error)
 }
 
@@ -27,9 +28,10 @@ func (s *Service) initNotificationRouter(api *gin.RouterGroup) {
 	group.GET("/config", s.handleGetNotificationConfig)
 	group.PUT("/config", s.handleUpdateNotificationConfig)
 	group.POST("/test", s.handleTestNotification)
-	group.GET("/health", s.handleGetNotificationHealth)
-	group.POST("/states/mute", s.handleMuteNotificationState)
-	group.POST("/states/dismiss", s.handleDismissNotificationState)
+	group.GET("/alerts", s.handleGetNotificationAlerts)
+	group.POST("/alerts/ack", s.handleAckNotificationAlert)
+	group.POST("/alerts/ack-all", s.handleAckAllNotificationAlerts)
+	group.POST("/alerts/clear", s.handleClearNotificationAlert)
 	group.GET("/deliveries", s.handleListNotificationDeliveries)
 }
 
@@ -41,10 +43,10 @@ func (s *Service) requireNotifications(c *gin.Context) {
 	c.Next()
 }
 
-// handleGetNotificationConfig reads unified notification settings and resolved IM target metadata.
+// handleGetNotificationConfig reads Desktop and IM notification consumer settings and resolved IM target metadata.
 //
 //	@Summary		Get notification configuration
-//	@Description	Administrator only. Returns persisted notification channel settings, desktop notification support flag, and resolved IM primary/fallback target info.
+//	@Description	Administrator only. Returns persisted desktop and IM notification consumer settings, desktop support flag, and resolved IM primary/fallback target metadata.
 //	@ID				getNotificationConfig
 //	@Tags			System
 //	@Produce		json
@@ -64,15 +66,15 @@ func (s *Service) handleGetNotificationConfig(c *gin.Context) {
 	basehttp.Success(c, notificationConfigResp(view))
 }
 
-// handleUpdateNotificationConfig validates and saves unified notification settings.
+// handleUpdateNotificationConfig validates and saves Desktop and IM notification consumer settings.
 //
 //	@Summary		Update notification configuration
-//	@Description	Administrator only. Validates and saves delivery channel toggles, IM primary/fallback targets, and per-source routing preferences.
+//	@Description	Administrator only. Validates and saves independent desktop and IM notification consumer preferences and IM primary/fallback targets.
 //	@ID				updateNotificationConfig
 //	@Tags			System
 //	@Accept			json
 //	@Produce		json
-//	@Param			body	body		NotificationConfigDTO	true	"Notification configuration"
+//	@Param			body	body		NotificationConfigDTO	true	"Notification consumer configuration"
 //	@Success		200		{object}	SuccessResp[NotificationConfigResp]
 //	@Failure		400		{object}	basehttp.Response	"Invalid configuration"
 //	@Failure		401		{object}	basehttp.Response	"Invalid credentials"
@@ -94,10 +96,10 @@ func (s *Service) handleUpdateNotificationConfig(c *gin.Context) {
 	basehttp.Success(c, notificationConfigResp(view))
 }
 
-// handleTestNotification sends a test notification strictly using the currently saved configuration.
+// handleTestNotification sends a test notification strictly using saved desktop or IM configuration.
 //
 //	@Summary		Send test notification
-//	@Description	Administrator only. Dispatches a test notification through desktop, im, or webhook strictly based on saved configuration.
+//	@Description	Administrator only. Dispatches a test notification through desktop or im strictly based on saved configuration.
 //	@ID				testNotification
 //	@Tags			System
 //	@Accept			json
@@ -131,98 +133,122 @@ func (s *Service) handleTestNotification(c *gin.Context) {
 	})
 }
 
-// handleGetNotificationHealth returns currently active operational faults.
+// handleGetNotificationAlerts returns currently active operational alerts and counts.
 //
-//	@Summary		Get operational health snapshot
-//	@Description	Administrator only. Returns the count and list of currently active operational faults (excluding attention approval items).
-//	@ID				getNotificationHealth
+//	@Summary		List active operational alerts
+//	@Description	Administrator only. Returns active and unacknowledged counts along with currently active operational alerts sorted unacknowledged first.
+//	@ID				getNotificationAlerts
 //	@Tags			System
 //	@Produce		json
-//	@Success		200		{object}	SuccessResp[NotificationHealthResp]
+//	@Success		200		{object}	SuccessResp[NotificationAlertsResp]
 //	@Failure		401		{object}	basehttp.Response	"Invalid credentials"
 //	@Failure		403		{object}	basehttp.Response	"Administrator required"
 //	@Failure		default	{object}	basehttp.Response	"Read failure"
 //	@Security		BearerAuth
 //	@Security		CookieAuth
-//	@Router			/api/v1/notifications/health [get]
-func (s *Service) handleGetNotificationHealth(c *gin.Context) {
-	snap, err := s.notifications.Health(c.Request.Context())
+//	@Router			/api/v1/notifications/alerts [get]
+func (s *Service) handleGetNotificationAlerts(c *gin.Context) {
+	snap, err := s.notifications.Alerts(c.Request.Context())
 	if err != nil {
 		basehttp.Fail(c, err)
 		return
 	}
-	basehttp.Success(c, notificationHealthResp(snap))
+	basehttp.Success(c, notificationAlertsResp(snap))
 }
 
-// handleMuteNotificationState mutes or unmutes an active operational fault state.
+// handleAckNotificationAlert acknowledges or unacknowledges a single operational alert.
 //
-//	@Summary		Mute or unmute an active operational fault
-//	@Description	Administrator only. Sets mutedUntil for durationHours (default 24) or clears mute when durationHours is 0.
-//	@ID				muteNotificationState
+//	@Summary		Acknowledge or unacknowledge an operational alert
+//	@Description	Administrator only. Sets or clears acknowledgedAt to stop or resume 6h/24h repeat reminders without removing the alert.
+//	@ID				ackNotificationAlert
 //	@Tags			System
 //	@Accept			json
 //	@Produce		json
-//	@Param			body	body		NotificationMuteReq	true	"Mute parameters"
-//	@Success		200		{object}	SuccessResp[NotificationStateResp]
+//	@Param			body	body		NotificationAckReq	true	"Acknowledge parameters"
+//	@Success		200		{object}	SuccessResp[NotificationAlertResp]
 //	@Failure		400		{object}	basehttp.Response	"Invalid parameters"
 //	@Failure		401		{object}	basehttp.Response	"Invalid credentials"
 //	@Failure		403		{object}	basehttp.Response	"Administrator required"
-//	@Failure		404		{object}	basehttp.Response	"State not found"
+//	@Failure		404		{object}	basehttp.Response	"Alert not found"
 //	@Failure		default	{object}	basehttp.Response	"Update failure"
 //	@Security		BearerAuth
 //	@Security		CookieAuth
-//	@Router			/api/v1/notifications/states/mute [post]
-func (s *Service) handleMuteNotificationState(c *gin.Context) {
-	var req NotificationMuteReq
+//	@Router			/api/v1/notifications/alerts/ack [post]
+func (s *Service) handleAckNotificationAlert(c *gin.Context) {
+	var req NotificationAckReq
 	if !readConfigJSON(c, &req) {
 		return
 	}
-	hours := model.NotificationDefaultMuteHours
-	if req.DurationHours != nil {
-		hours = *req.DurationHours
+	acknowledged := true
+	if req.Acknowledged != nil {
+		acknowledged = *req.Acknowledged
 	}
-	updated, err := s.notifications.Mute(c.Request.Context(), req.DedupKey, hours)
+	updated, err := s.notifications.Ack(c.Request.Context(), req.DedupKey, acknowledged)
 	if err != nil {
 		basehttp.Fail(c, err)
 		return
 	}
-	basehttp.Success(c, notificationStateResp(updated))
+	basehttp.Success(c, notificationAlertResp(updated))
 }
 
-// handleDismissNotificationState manually dismisses an active operational fault state.
+// handleAckAllNotificationAlerts acknowledges all currently unacknowledged operational alerts.
 //
-//	@Summary		Dismiss an active operational fault
-//	@Description	Administrator only. Removes an active operational fault row by dedupKey.
-//	@ID				dismissNotificationState
+//	@Summary		Acknowledge all active operational alerts
+//	@Description	Administrator only. Marks every currently unacknowledged operational alert as acknowledged.
+//	@ID				ackAllNotificationAlerts
+//	@Tags			System
+//	@Produce		json
+//	@Success		200		{object}	SuccessResp[NotificationAckAllResp]
+//	@Failure		401		{object}	basehttp.Response	"Invalid credentials"
+//	@Failure		403		{object}	basehttp.Response	"Administrator required"
+//	@Failure		default	{object}	basehttp.Response	"Update failure"
+//	@Security		BearerAuth
+//	@Security		CookieAuth
+//	@Router			/api/v1/notifications/alerts/ack-all [post]
+func (s *Service) handleAckAllNotificationAlerts(c *gin.Context) {
+	count, err := s.notifications.AckAll(c.Request.Context())
+	if err != nil {
+		basehttp.Fail(c, err)
+		return
+	}
+	basehttp.Success(c, NotificationAckAllResp{AcknowledgedCount: int(count)})
+}
+
+// handleClearNotificationAlert clears an event-based operational alert.
+//
+//	@Summary		Clear an operational alert
+//	@Description	Administrator only. Clears outbox_failed, automation_failures (recording watermark), or webhook_drop (acknowledging drop windows). Rejects ongoing channel_offline alerts.
+//	@ID				clearNotificationAlert
 //	@Tags			System
 //	@Accept			json
 //	@Produce		json
-//	@Param			body	body		NotificationDismissReq	true	"Dismiss parameters"
-//	@Success		200		{object}	SuccessResp[NotificationDismissResp]
-//	@Failure		400		{object}	basehttp.Response	"Invalid parameters"
+//	@Param			body	body		NotificationClearReq	true	"Clear parameters"
+//	@Success		200		{object}	SuccessResp[NotificationClearResp]
+//	@Failure		400		{object}	basehttp.Response	"Invalid or non-clearable alert"
 //	@Failure		401		{object}	basehttp.Response	"Invalid credentials"
 //	@Failure		403		{object}	basehttp.Response	"Administrator required"
+//	@Failure		404		{object}	basehttp.Response	"Alert not found"
 //	@Failure		default	{object}	basehttp.Response	"Delete failure"
 //	@Security		BearerAuth
 //	@Security		CookieAuth
-//	@Router			/api/v1/notifications/states/dismiss [post]
-func (s *Service) handleDismissNotificationState(c *gin.Context) {
-	var req NotificationDismissReq
+//	@Router			/api/v1/notifications/alerts/clear [post]
+func (s *Service) handleClearNotificationAlert(c *gin.Context) {
+	var req NotificationClearReq
 	if !readConfigJSON(c, &req) {
 		return
 	}
-	deleted, err := s.notifications.Dismiss(c.Request.Context(), req.DedupKey)
+	cleared, err := s.notifications.Clear(c.Request.Context(), req.DedupKey)
 	if err != nil {
 		basehttp.Fail(c, err)
 		return
 	}
-	basehttp.Success(c, NotificationDismissResp{Deleted: deleted})
+	basehttp.Success(c, NotificationClearResp{Cleared: cleared})
 }
 
-// handleListNotificationDeliveries returns bounded recent notification delivery receipts.
+// handleListNotificationDeliveries returns bounded recent built-in Desktop and IM delivery receipts.
 //
 //	@Summary		List recent notification deliveries
-//	@Description	Administrator only. Lists recent notification delivery receipts newest-first (default 50, max 200) with cursor pagination via beforeID.
+//	@Description	Administrator only. Lists recent Desktop and IM delivery receipts newest-first (default 50, max 200) with cursor pagination via beforeID.
 //	@ID				listNotificationDeliveries
 //	@Tags			System
 //	@Produce		json

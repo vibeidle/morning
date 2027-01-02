@@ -18,15 +18,27 @@ import (
 )
 
 const (
-	outboxFailedDedupKey = "ops:outbox_failed"
-	backoffFirstDelay    = 6 * time.Hour
-	backoffRepeatDelay   = 24 * time.Hour
-	consecutiveFailMin   = 3
+	outboxGlobalDomain      = "outbox:global"
+	outboxGlobalDedupKey    = "ops:outbox_failed:global"
+	backoffFirstDelay       = 6 * time.Hour
+	backoffRepeatDelay      = 24 * time.Hour
+	consecutiveFailMin      = 3
+	maxConsecutiveFailQuery = 50
 )
 
 func channelOfflineKey(id string) string      { return "ops:channel_offline:" + id }
 func automationFailureKey(id string) string   { return "ops:automation_failures:" + id }
 func webhookDropKey(id base.WebhookID) string { return "ops:webhook_drop:" + string(id) }
+func outboxFailedKey(channelID string) string {
+	if channelID != "" {
+		return "ops:outbox_failed:" + channelID
+	}
+	return outboxGlobalDedupKey
+}
+
+func channelDomain(id string) string         { return "channel:" + id }
+func automationDomain(id string) string      { return "automation:" + id }
+func webhookDomain(id base.WebhookID) string { return "webhook:" + string(id) }
 
 func (s *Service) consumeLoop(ctx context.Context, sub *event.Subscription) {
 	for {
@@ -79,31 +91,36 @@ func (s *Service) handleChannelOffline(ctx context.Context, ev event.Event) {
 			since = payload.Since.UTC()
 		}
 	}
-	chName, chType := s.channelDisplay(ctx, chID)
-	title := formatChannelOfflineTitle(chType, chName)
+	chName, _ := s.channelDisplay(ctx, chID)
+	title := fmt.Sprintf("%s is offline", chName)
 	summary := fmt.Sprintf("%s has been offline", chName)
 	link := fmt.Sprintf("/channels/%s/info", chID)
 
 	state := model.NotificationState{
 		DedupKey:         channelOfflineKey(chID),
+		FaultDomain:      channelDomain(chID),
 		Kind:             model.NotificationKindChannelOffline,
 		SourceID:         chID,
+		SourceName:       chName,
 		Title:            model.SanitizeNotificationText(title, model.NotificationMaxTitleRunes),
 		Summary:          model.SanitizeNotificationText(summary, model.NotificationMaxSummaryRunes),
 		Link:             link,
+		OccurrenceCount:  1,
+		SuppressedCount:  0,
 		FirstTriggeredAt: since,
+		LastOccurredAt:   now,
 		UpdatedAt:        now,
 	}
 	_, created, err := s.store.CreateNotificationStateIfAbsent(ctx, state)
 	if err != nil {
-		xlog.WithError(zerolog.Ctx(ctx).Warn().Str("channelID", chID), err).Msg("Failed to activate channel offline notification state")
+		xlog.WithError(zerolog.Ctx(ctx).Warn().Str("channelID", chID), err).Msg("Failed to activate channel offline alert")
 		return
 	}
 	if !created {
 		return
 	}
-	s.notifyAndStampState(ctx, state, now)
 	s.publishHealth(ctx)
+	s.enqueueAlertBurst(ctx, state.DedupKey)
 }
 
 func (s *Service) handleChannelStatus(ctx context.Context, ev event.Event) {
@@ -126,6 +143,7 @@ func (s *Service) handleChannelRemoved(ctx context.Context, ev event.Event) {
 		return
 	}
 	s.resolveOpsState(ctx, channelOfflineKey(chID), false)
+	s.resolveOpsState(ctx, outboxFailedKey(chID), false)
 }
 
 func (s *Service) handleRunFinished(ctx context.Context, ev event.Event) {
@@ -139,42 +157,66 @@ func (s *Service) handleRunFinished(ctx context.Context, ev event.Event) {
 	key := automationFailureKey(payload.AutomationID)
 	switch payload.Status {
 	case "succeeded":
+		s.deleteClearWatermark(ctx, payload.AutomationID)
 		s.resolveOpsState(ctx, key, true)
 	case "failed":
-		recent, err := s.store.RecentNonCanceledTerminalAutomationAssignments(ctx, base.TaskID(payload.AutomationID), consecutiveFailMin)
+		watermark := s.automationClearWatermark(ctx, payload.AutomationID)
+		recent, err := s.store.RecentNonCanceledTerminalAutomationAssignments(ctx, base.TaskID(payload.AutomationID), watermark, maxConsecutiveFailQuery)
 		if err != nil || len(recent) < consecutiveFailMin {
 			return
 		}
+		consec := 0
 		for _, row := range recent {
 			if row.Status != "failed" {
-				return
+				break
 			}
+			consec++
+		}
+		if consec < consecutiveFailMin {
+			return
 		}
 		autoName := payload.AutomationID
 		if auto, err := s.store.Automation(ctx, base.TaskID(payload.AutomationID)); err == nil && strings.TrimSpace(auto.Name) != "" {
 			autoName = strings.TrimSpace(auto.Name)
 		}
 		now := s.now()
+		title := model.SanitizeNotificationText(fmt.Sprintf("%s failed %d times in a row", autoName, consec), model.NotificationMaxTitleRunes)
+		summary := model.SanitizeNotificationText(fmt.Sprintf("%s failed %d consecutive runs", autoName, consec), model.NotificationMaxSummaryRunes)
 		state := model.NotificationState{
 			DedupKey:         key,
+			FaultDomain:      automationDomain(payload.AutomationID),
 			Kind:             model.NotificationKindAutomationFailures,
 			SourceID:         payload.AutomationID,
-			Title:            model.SanitizeNotificationText(fmt.Sprintf("Rule %q failed repeatedly", autoName), model.NotificationMaxTitleRunes),
-			Summary:          model.SanitizeNotificationText(fmt.Sprintf("%s failed %d consecutive runs", autoName, consecutiveFailMin), model.NotificationMaxSummaryRunes),
+			SourceName:       autoName,
+			Title:            title,
+			Summary:          summary,
 			Link:             fmt.Sprintf("/automations/%s", payload.AutomationID),
+			OccurrenceCount:  consec,
+			SuppressedCount:  0,
 			FirstTriggeredAt: now,
+			LastOccurredAt:   now,
 			UpdatedAt:        now,
 		}
-		_, created, err := s.store.CreateNotificationStateIfAbsent(ctx, state)
+		existing, created, err := s.store.CreateNotificationStateIfAbsent(ctx, state)
 		if err != nil {
-			xlog.WithError(zerolog.Ctx(ctx).Warn().Str("automationID", payload.AutomationID), err).Msg("Failed to activate automation failure notification state")
+			xlog.WithError(zerolog.Ctx(ctx).Warn().Str("automationID", payload.AutomationID), err).Msg("Failed to activate automation failure alert")
 			return
 		}
 		if !created {
+			existing.SourceName = autoName
+			existing.Title = title
+			existing.Summary = summary
+			existing.OccurrenceCount = consec
+			existing.LastOccurredAt = now
+			existing.UpdatedAt = now
+			if err := s.store.UpsertNotificationState(ctx, existing); err != nil {
+				return
+			}
+			s.publishHealth(ctx)
 			return
 		}
-		s.notifyAndStampState(ctx, state, now)
 		s.publishHealth(ctx)
+		s.enqueueAlertBurst(ctx, state.DedupKey)
 	}
 }
 
@@ -193,29 +235,34 @@ func (s *Service) handleOutboxFinished(ctx context.Context, ev event.Event) {
 	if payload.Status != model.OutboxStatusFailed && payload.Status != model.OutboxStatusPartial {
 		return
 	}
-	ordinaryFailed, lastChannel := s.countOrdinaryFailedOutboxTargets(ctx, payload.OutboxID)
+	ordinaryFailed, singleChannelID, singleChannelName := s.inspectOrdinaryFailedOutboxTargets(ctx, payload.OutboxID)
 	if ordinaryFailed <= 0 {
 		return
 	}
-	s.enqueueOutboxFailure(payload.OutboxID, ordinaryFailed, lastChannel)
+	if singleChannelID != "" {
+		if _, suppressed, err := s.store.IncrementNotificationStateSuppressed(ctx, channelOfflineKey(singleChannelID), 1, s.now()); err == nil && suppressed {
+			s.publishHealth(ctx)
+			return
+		}
+	}
+	s.enqueueOutboxFailure(payload.OutboxID, singleChannelID, singleChannelName)
 }
 
-// countOrdinaryFailedOutboxTargets counts failed targets that do NOT belong to Attention
-// (neither outcome_unknown=true nor status='failed' with non-empty message_ids).
-func (s *Service) countOrdinaryFailedOutboxTargets(ctx context.Context, outboxID string) (int, string) {
+func (s *Service) inspectOrdinaryFailedOutboxTargets(ctx context.Context, outboxID string) (int, string, string) {
 	if s.store == nil {
-		return 0, ""
+		return 0, "", ""
 	}
 	failedRows, err := s.store.OutboxTargetsByStatus(ctx, outboxID, model.OutboxTargetStatusFailed)
 	if err != nil {
-		return 0, ""
+		return 0, "", ""
 	}
 	deniedRows, err := s.store.OutboxTargetsByStatus(ctx, outboxID, model.OutboxTargetStatusDeniedByPlugin)
 	if err == nil {
 		failedRows = append(failedRows, deniedRows...)
 	}
 	count := 0
-	lastChannelID := ""
+	uniqueChannels := map[string]struct{}{}
+	onlyChannelID := ""
 	for _, tgt := range failedRows {
 		if tgt.OutcomeUnknown {
 			continue
@@ -225,28 +272,39 @@ func (s *Service) countOrdinaryFailedOutboxTargets(ctx context.Context, outboxID
 		}
 		count++
 		if tgt.ChannelID != "" {
-			lastChannelID = tgt.ChannelID
+			uniqueChannels[tgt.ChannelID] = struct{}{}
+			onlyChannelID = tgt.ChannelID
 		}
 	}
-	lastChannel := ""
-	if lastChannelID != "" {
-		lastChannel, _ = s.channelDisplay(ctx, lastChannelID)
+	if count == 0 {
+		return 0, "", ""
 	}
-	return count, lastChannel
+	if len(uniqueChannels) == 1 && onlyChannelID != "" {
+		chName, _ := s.channelDisplay(ctx, onlyChannelID)
+		return count, onlyChannelID, chName
+	}
+	return count, "", ""
 }
 
-func (s *Service) enqueueOutboxFailure(outboxID string, failedCount int, lastChannel string) {
+func (s *Service) enqueueOutboxFailure(outboxID, channelID, channelName string) {
+	key := outboxFailedKey(channelID)
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return
 	}
-	if _, exists := s.outboxBatch.outboxIDs[outboxID]; !exists {
-		s.outboxBatch.outboxIDs[outboxID] = struct{}{}
-		s.outboxBatch.failedTargets += failedCount
+	batch := s.outboxBatches[key]
+	if batch == nil {
+		batch = &outboxFailureBatch{
+			channelID:   channelID,
+			channelName: channelName,
+			outboxIDs:   map[string]struct{}{},
+		}
+		s.outboxBatches[key] = batch
 	}
-	if lastChannel != "" {
-		s.outboxBatch.lastChannel = lastChannel
+	batch.outboxIDs[outboxID] = struct{}{}
+	if channelName != "" {
+		batch.channelName = channelName
 	}
 	if !s.disableTimers && s.outboxTimer == nil && s.started {
 		runCtx := s.ctx
@@ -257,79 +315,108 @@ func (s *Service) enqueueOutboxFailure(outboxID string, failedCount int, lastCha
 	s.mu.Unlock()
 }
 
-// FlushOutboxWindow flushes the 30s aggregated outbox failure window (exported for deterministic tests).
+// FlushOutboxWindow flushes the 30s aggregated outbox failure windows (exported for deterministic tests).
 func (s *Service) FlushOutboxWindow(ctx context.Context) {
 	s.mu.Lock()
 	if s.outboxTimer != nil {
 		s.outboxTimer.Stop()
 		s.outboxTimer = nil
 	}
-	batch := s.outboxBatch
-	s.outboxBatch = outboxFailureBatch{outboxIDs: map[string]struct{}{}}
-	if len(batch.outboxIDs) == 0 {
-		s.mu.Unlock()
+	batches := s.outboxBatches
+	s.outboxBatches = map[string]*outboxFailureBatch{}
+	s.mu.Unlock()
+
+	if len(batches) == 0 {
 		return
 	}
-	s.mu.Unlock()
 
 	now := s.now()
-	existing, err := s.store.NotificationState(ctx, outboxFailedDedupKey)
-	if err != nil && !errors.Is(err, errors.ErrNotFound) {
-		return
-	}
-
-	s.mu.Lock()
-	if errors.Is(err, errors.ErrNotFound) {
-		s.outboxKnownCnt = len(batch.outboxIDs)
-	} else {
-		if s.outboxKnownCnt == 0 {
-			s.outboxKnownCnt = parseExistingOutboxCount(existing.Title)
+	for key, batch := range batches {
+		if len(batch.outboxIDs) == 0 {
+			continue
 		}
-		s.outboxKnownCnt += len(batch.outboxIDs)
-	}
-	totalCount := s.outboxKnownCnt
-	s.mu.Unlock()
-
-	title := fmt.Sprintf("%d outbox deliveries failed", totalCount)
-	summary := fmt.Sprintf("%d recent deliveries failed", len(batch.outboxIDs))
-	if batch.lastChannel != "" {
-		summary = fmt.Sprintf("%d recent deliveries to %s failed", len(batch.outboxIDs), batch.lastChannel)
-	}
-
-	if errors.Is(err, errors.ErrNotFound) {
-		state := model.NotificationState{
-			DedupKey:         outboxFailedDedupKey,
-			Kind:             model.NotificationKindOutboxFailed,
-			SourceID:         "",
-			Title:            model.SanitizeNotificationText(title, model.NotificationMaxTitleRunes),
-			Summary:          model.SanitizeNotificationText(summary, model.NotificationMaxSummaryRunes),
-			Link:             "/outbox?status=failed",
-			FirstTriggeredAt: now,
-			UpdatedAt:        now,
+		if batch.channelID != "" {
+			if _, suppressed, err := s.store.IncrementNotificationStateSuppressed(ctx, channelOfflineKey(batch.channelID), len(batch.outboxIDs), now); err == nil && suppressed {
+				s.publishHealth(ctx)
+				continue
+			}
 		}
-		if err := s.store.UpsertNotificationState(ctx, state); err != nil {
-			return
+
+		domain := outboxGlobalDomain
+		link := "/outbox?status=failed"
+		if batch.channelID != "" {
+			domain = channelDomain(batch.channelID)
+			link = fmt.Sprintf("/outbox?status=failed&channelID=%s", batch.channelID)
 		}
-		s.notifyAndStampState(ctx, state, now)
+
+		existing, err := s.store.NotificationState(ctx, key)
+		if err != nil && !errors.Is(err, errors.ErrNotFound) {
+			continue
+		}
+
+		if errors.Is(err, errors.ErrNotFound) {
+			totalCount := len(batch.outboxIDs)
+			title := formatOutboxFailedTitle(totalCount)
+			summary := fmt.Sprintf("%d recent deliveries failed", totalCount)
+			if batch.channelName != "" {
+				summary = fmt.Sprintf("%d recent deliveries to %s failed", totalCount, batch.channelName)
+			}
+			state := model.NotificationState{
+				DedupKey:         key,
+				FaultDomain:      domain,
+				Kind:             model.NotificationKindOutboxFailed,
+				SourceID:         batch.channelID,
+				SourceName:       batch.channelName,
+				Title:            model.SanitizeNotificationText(title, model.NotificationMaxTitleRunes),
+				Summary:          model.SanitizeNotificationText(summary, model.NotificationMaxSummaryRunes),
+				Link:             link,
+				OccurrenceCount:  totalCount,
+				SuppressedCount:  0,
+				FirstTriggeredAt: now,
+				LastOccurredAt:   now,
+				UpdatedAt:        now,
+			}
+			if err := s.store.UpsertNotificationState(ctx, state); err != nil {
+				continue
+			}
+			s.publishHealth(ctx)
+			s.enqueueAlertBurst(ctx, state.DedupKey)
+			continue
+		}
+
+		totalCount := existing.OccurrenceCount + len(batch.outboxIDs)
+		existing.OccurrenceCount = totalCount
+		if batch.channelName != "" {
+			existing.SourceName = batch.channelName
+		}
+		existing.Title = model.SanitizeNotificationText(formatOutboxFailedTitle(totalCount), model.NotificationMaxTitleRunes)
+		summary := fmt.Sprintf("%d recent deliveries failed", len(batch.outboxIDs))
+		if existing.SourceName != "" {
+			summary = fmt.Sprintf("%d recent deliveries to %s failed", len(batch.outboxIDs), existing.SourceName)
+		}
+		existing.Summary = model.SanitizeNotificationText(summary, model.NotificationMaxSummaryRunes)
+		existing.LastOccurredAt = now
+		existing.UpdatedAt = now
+		shouldNotify := existing.AcknowledgedAt == nil &&
+			(existing.LastNotifiedAt == nil || now.Sub(*existing.LastNotifiedAt) >= backoffRepeatDelay)
+		if err := s.store.UpsertNotificationState(ctx, existing); err != nil {
+			continue
+		}
+		if shouldNotify {
+			s.emitSingleAlert(ctx, existing, model.NotificationAlertEventReminder, now)
+		}
 		s.publishHealth(ctx)
-		return
 	}
-
-	existing.Title = model.SanitizeNotificationText(title, model.NotificationMaxTitleRunes)
-	existing.Summary = model.SanitizeNotificationText(summary, model.NotificationMaxSummaryRunes)
-	existing.UpdatedAt = now
-	shouldNotify := !isMuted(existing.MutedUntil, now) &&
-		(existing.LastNotifiedAt == nil || now.Sub(*existing.LastNotifiedAt) >= backoffRepeatDelay)
-	if err := s.store.UpsertNotificationState(ctx, existing); err != nil {
-		return
-	}
-	if shouldNotify {
-		s.notifyAndStampState(ctx, existing, now)
-	}
-	s.publishHealth(ctx)
 }
 
-// OnWebhookDropRecorded activates the webhook drop operational fault when a drop window is persisted.
+func formatOutboxFailedTitle(n int) string {
+	if n == 1 {
+		return "1 message failed to send"
+	}
+	return fmt.Sprintf("%d messages failed to send", n)
+}
+
+// OnWebhookDropRecorded activates or updates the webhook drop alert when a drop window is persisted.
 func (s *Service) OnWebhookDropRecorded(ctx context.Context, webhookID base.WebhookID) {
 	if webhookID == "" || s.store == nil {
 		return
@@ -338,23 +425,57 @@ func (s *Service) OnWebhookDropRecorded(ctx context.Context, webhookID base.Webh
 	if wh, err := s.store.Webhook(ctx, webhookID); err == nil && strings.TrimSpace(wh.Name) != "" {
 		whName = strings.TrimSpace(wh.Name)
 	}
+	droppedTotal := 0
+	if drops, err := s.store.WebhookDrops(ctx, webhookID, true); err == nil {
+		for _, d := range drops {
+			droppedTotal += int(d.Dropped)
+		}
+	}
+	if droppedTotal <= 0 {
+		droppedTotal = 1
+	}
 	now := s.now()
+	title := formatWebhookDropTitle(whName, droppedTotal)
 	state := model.NotificationState{
 		DedupKey:         webhookDropKey(webhookID),
+		FaultDomain:      webhookDomain(webhookID),
 		Kind:             model.NotificationKindWebhookDrop,
 		SourceID:         string(webhookID),
-		Title:            model.SanitizeNotificationText(fmt.Sprintf("Webhook %q dropped events", whName), model.NotificationMaxTitleRunes),
+		SourceName:       whName,
+		Title:            model.SanitizeNotificationText(title, model.NotificationMaxTitleRunes),
 		Summary:          model.SanitizeNotificationText("Event queue was full and some events could not be delivered", model.NotificationMaxSummaryRunes),
 		Link:             fmt.Sprintf("/webhooks/%s", webhookID),
+		OccurrenceCount:  droppedTotal,
+		SuppressedCount:  0,
 		FirstTriggeredAt: now,
+		LastOccurredAt:   now,
 		UpdatedAt:        now,
 	}
-	_, created, err := s.store.CreateNotificationStateIfAbsent(ctx, state)
-	if err != nil || !created {
+	existing, created, err := s.store.CreateNotificationStateIfAbsent(ctx, state)
+	if err != nil {
 		return
 	}
-	s.notifyAndStampState(ctx, state, now)
+	if !created {
+		existing.SourceName = whName
+		existing.OccurrenceCount = droppedTotal
+		existing.Title = state.Title
+		existing.LastOccurredAt = now
+		existing.UpdatedAt = now
+		if err := s.store.UpsertNotificationState(ctx, existing); err != nil {
+			return
+		}
+		s.publishHealth(ctx)
+		return
+	}
 	s.publishHealth(ctx)
+	s.enqueueAlertBurst(ctx, state.DedupKey)
+}
+
+func formatWebhookDropTitle(name string, n int) string {
+	if n == 1 {
+		return fmt.Sprintf("%s dropped 1 event", name)
+	}
+	return fmt.Sprintf("%s dropped %d events", name, n)
 }
 
 // OnWebhookDropAcked clears ops:webhook_drop:<id> only once zero unacknowledged drop windows remain.
@@ -369,8 +490,123 @@ func (s *Service) OnWebhookDropAcked(ctx context.Context, webhookID base.Webhook
 	s.resolveOpsState(ctx, webhookDropKey(webhookID), false)
 }
 
+func (s *Service) enqueueAlertBurst(ctx context.Context, dedupKey string) {
+	if s.burstWindow <= 0 {
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return
+		}
+		if !s.alertBurstSet[dedupKey] {
+			s.alertBurstSet[dedupKey] = true
+			s.alertBurstKeys = append(s.alertBurstKeys, dedupKey)
+		}
+		s.mu.Unlock()
+		s.FlushAlertBurst(ctx)
+		return
+	}
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	if !s.alertBurstSet[dedupKey] {
+		s.alertBurstSet[dedupKey] = true
+		s.alertBurstKeys = append(s.alertBurstKeys, dedupKey)
+	}
+	if !s.disableTimers && s.burstTimer == nil && s.started {
+		runCtx := s.ctx
+		s.burstTimer = time.AfterFunc(s.burstWindow, func() {
+			s.FlushAlertBurst(runCtx)
+		})
+	}
+	s.mu.Unlock()
+}
+
+// FlushAlertBurst flushes the 15s burst alert window into either a single alert or one digest alert.
+func (s *Service) FlushAlertBurst(ctx context.Context) {
+	s.mu.Lock()
+	if s.burstTimer != nil {
+		s.burstTimer.Stop()
+		s.burstTimer = nil
+	}
+	keys := s.alertBurstKeys
+	s.alertBurstKeys = nil
+	s.alertBurstSet = map[string]bool{}
+	s.mu.Unlock()
+
+	if len(keys) == 0 || s.store == nil {
+		return
+	}
+
+	active := make([]model.NotificationState, 0, len(keys))
+	for _, k := range keys {
+		st, err := s.store.NotificationState(ctx, k)
+		if err != nil || st.AcknowledgedAt != nil {
+			continue
+		}
+		active = append(active, st)
+	}
+	if len(active) == 0 {
+		return
+	}
+
+	now := s.now()
+	if len(active) == 1 {
+		s.emitSingleAlert(ctx, active[0], model.NotificationAlertEventTriggered, now)
+		s.publishHealth(ctx)
+		return
+	}
+	s.emitDigestAlerts(ctx, active, fmt.Sprintf("%d new system alerts", len(active)), now)
+	s.publishHealth(ctx)
+}
+
+func (s *Service) emitSingleAlert(ctx context.Context, st model.NotificationState, alertEventType string, now time.Time) {
+	_, err := s.dispatch(ctx, dispatchItem{
+		DedupKey:        st.DedupKey,
+		Category:        model.NotificationCategoryOps,
+		Kind:            st.Kind,
+		AlertEventType:  alertEventType,
+		FaultDomain:     st.FaultDomain,
+		SourceID:        st.SourceID,
+		SourceName:      st.SourceName,
+		OccurrenceCount: st.OccurrenceCount,
+		SuppressedCount: st.SuppressedCount,
+		ItemCount:       st.OccurrenceCount,
+		Title:           st.Title,
+		Summary:         st.Summary,
+		Link:            st.Link,
+	})
+	if err != nil {
+		xlog.WithError(zerolog.Ctx(ctx).Warn().Str("dedupKey", st.DedupKey), err).Msg("Alert dispatch failed")
+		return
+	}
+	_ = s.store.UpdateNotificationStateLastNotified(ctx, st.DedupKey, now, now)
+}
+
+func (s *Service) emitDigestAlerts(ctx context.Context, states []model.NotificationState, title string, now time.Time) {
+	_, err := s.dispatch(ctx, dispatchItem{
+		DedupKey:       "ops:digest",
+		Category:       model.NotificationCategoryOps,
+		Kind:           "digest",
+		AlertEventType: model.NotificationAlertEventDigest,
+		ItemCount:      len(states),
+		Title:          title,
+		Summary:        "Review active faults in Alerts",
+		Link:           "/admin/alerts",
+	})
+	if err != nil {
+		xlog.WithError(zerolog.Ctx(ctx).Warn(), err).Msg("Alert digest dispatch failed")
+		return
+	}
+	for _, st := range states {
+		_ = s.store.UpdateNotificationStateLastNotified(ctx, st.DedupKey, now, now)
+	}
+}
+
 // Sweep reconciles pending IM receipts and expired IM tasks (>30m), reconciles active operational states
-// against live source existence/health, and drives 6h/24h sustained fault backoff.
+// against live source existence/health, and drives coalesced 6h/24h backoff reminders.
 func (s *Service) Sweep(ctx context.Context) error {
 	if s.store == nil {
 		return nil
@@ -383,6 +619,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	due := make([]model.NotificationState, 0)
 	for _, st := range states {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -393,13 +630,23 @@ func (s *Service) Sweep(ctx context.Context) error {
 		if st.Kind == model.NotificationKindOutboxFailed {
 			continue
 		}
-		if isMuted(st.MutedUntil, now) {
+		if st.AcknowledgedAt != nil {
 			continue
 		}
-		lastRef := s.effectiveLastNotified(st)
-		if shouldSendBackoff(st.FirstTriggeredAt, lastRef, now) {
-			s.notifyAndStampState(ctx, st, now)
+		lastRef := st.FirstTriggeredAt
+		if st.LastNotifiedAt != nil && st.LastNotifiedAt.After(lastRef) {
+			lastRef = *st.LastNotifiedAt
 		}
+		if shouldSendBackoff(st.FirstTriggeredAt, lastRef, now) {
+			due = append(due, st)
+		}
+	}
+	if len(due) == 1 {
+		s.emitSingleAlert(ctx, due[0], model.NotificationAlertEventReminder, now)
+		s.publishHealth(ctx)
+	} else if len(due) > 1 {
+		s.emitDigestAlerts(ctx, due, fmt.Sprintf("%d system alerts still active", len(due)), now)
+		s.publishHealth(ctx)
 	}
 	return nil
 }
@@ -431,6 +678,7 @@ func (s *Service) reconcileOpsState(ctx context.Context, st model.NotificationSt
 		auto, err := s.store.Automation(ctx, base.TaskID(st.SourceID))
 		if err != nil {
 			if errors.Is(err, errors.ErrNotFound) {
+				s.deleteClearWatermark(ctx, st.SourceID)
 				s.resolveOpsState(ctx, st.DedupKey, false)
 				return true
 			}
@@ -446,8 +694,9 @@ func (s *Service) reconcileOpsState(ctx context.Context, st model.NotificationSt
 				return true
 			}
 		}
-		recent, err := s.store.RecentNonCanceledTerminalAutomationAssignments(ctx, base.TaskID(st.SourceID), 1)
+		recent, err := s.store.RecentNonCanceledTerminalAutomationAssignments(ctx, base.TaskID(st.SourceID), nil, 1)
 		if err == nil && len(recent) > 0 && recent[0].Status == "succeeded" {
+			s.deleteClearWatermark(ctx, st.SourceID)
 			s.resolveOpsState(ctx, st.DedupKey, true)
 			return true
 		}
@@ -468,6 +717,19 @@ func (s *Service) reconcileOpsState(ctx context.Context, st model.NotificationSt
 		unacked, err := s.store.WebhookDrops(ctx, base.WebhookID(st.SourceID), true)
 		if err == nil && len(unacked) == 0 {
 			s.resolveOpsState(ctx, st.DedupKey, true)
+			return true
+		}
+
+	case model.NotificationKindOutboxFailed:
+		if st.SourceID != "" {
+			if _, err := s.store.Channel(ctx, st.SourceID); err != nil && errors.Is(err, errors.ErrNotFound) {
+				s.resolveOpsState(ctx, st.DedupKey, false)
+				return true
+			}
+		}
+		hasFailed, err := s.store.HasOrdinaryFailedOutboxTargets(ctx, st.SourceID)
+		if err == nil && !hasFailed {
+			s.resolveOpsState(ctx, st.DedupKey, false)
 			return true
 		}
 	}
@@ -560,74 +822,50 @@ func (s *Service) resolveOpsState(ctx context.Context, dedupKey string, sendReco
 	if err != nil || !deleted {
 		return
 	}
-	s.mu.Lock()
-	delete(s.backoffAttempted, dedupKey)
-	s.mu.Unlock()
 	s.publishHealth(ctx)
 	if !sendRecovery || prev.LastNotifiedAt == nil {
 		return
 	}
+	summary := "Fault recovered"
+	link := prev.Link
+	if prev.Kind == model.NotificationKindChannelOffline && prev.SuppressedCount > 0 {
+		if prev.SuppressedCount == 1 {
+			summary = "1 outbox delivery failed while offline"
+		} else {
+			summary = fmt.Sprintf("%d outbox deliveries failed while offline", prev.SuppressedCount)
+		}
+		link = fmt.Sprintf("/outbox?status=failed&channelID=%s", prev.SourceID)
+	}
 	_, _ = s.dispatch(ctx, dispatchItem{
-		DedupKey: prev.DedupKey,
-		Category: model.NotificationCategoryOps,
-		Kind:     prev.Kind,
-		Title:    model.SanitizeNotificationText(recoveryTitle(prev), model.NotificationMaxTitleRunes),
-		Summary:  model.SanitizeNotificationText("Fault recovered", model.NotificationMaxSummaryRunes),
-		Link:     prev.Link,
-		Recovery: true,
+		DedupKey:        prev.DedupKey,
+		Category:        model.NotificationCategoryOps,
+		Kind:            prev.Kind,
+		AlertEventType:  model.NotificationAlertEventResolved,
+		FaultDomain:     prev.FaultDomain,
+		SourceID:        prev.SourceID,
+		SourceName:      prev.SourceName,
+		OccurrenceCount: prev.OccurrenceCount,
+		SuppressedCount: prev.SuppressedCount,
+		ItemCount:       prev.SuppressedCount,
+		Title:           model.SanitizeNotificationText(recoveryTitle(prev), model.NotificationMaxTitleRunes),
+		Summary:         model.SanitizeNotificationText(summary, model.NotificationMaxSummaryRunes),
+		Link:            link,
+		Recovery:        true,
 	})
 }
 
 func recoveryTitle(prev model.NotificationState) string {
+	name := cmp.Or(strings.TrimSpace(prev.SourceName), prev.SourceID)
 	switch prev.Kind {
 	case model.NotificationKindChannelOffline:
-		return strings.TrimSuffix(prev.Title, " is offline") + " is back online"
+		return fmt.Sprintf("%s is back online", name)
 	case model.NotificationKindAutomationFailures:
-		return strings.TrimSuffix(prev.Title, " failed repeatedly") + " succeeded"
+		return fmt.Sprintf("%s succeeded", name)
 	case model.NotificationKindWebhookDrop:
-		return strings.TrimSuffix(prev.Title, " dropped events") + " drops cleared"
+		return fmt.Sprintf("%s drops cleared", name)
 	default:
 		return prev.Title + " (recovered)"
 	}
-}
-
-func (s *Service) notifyAndStampState(ctx context.Context, st model.NotificationState, now time.Time) {
-	dispatched, err := s.dispatch(ctx, dispatchItem{
-		DedupKey: st.DedupKey,
-		Category: model.NotificationCategoryOps,
-		Kind:     st.Kind,
-		Title:    st.Title,
-		Summary:  st.Summary,
-		Link:     st.Link,
-	})
-	if err != nil {
-		xlog.WithError(zerolog.Ctx(ctx).Warn().Str("dedupKey", st.DedupKey), err).Msg("Notification dispatch failed")
-		return
-	}
-	if dispatched > 0 {
-		s.mu.Lock()
-		delete(s.backoffAttempted, st.DedupKey)
-		s.mu.Unlock()
-		_ = s.store.UpdateNotificationStateLastNotified(ctx, st.DedupKey, now, now)
-		return
-	}
-	s.mu.Lock()
-	s.backoffAttempted[st.DedupKey] = now
-	s.mu.Unlock()
-}
-
-func (s *Service) effectiveLastNotified(st model.NotificationState) time.Time {
-	ref := st.FirstTriggeredAt
-	if st.LastNotifiedAt != nil && st.LastNotifiedAt.After(ref) {
-		ref = *st.LastNotifiedAt
-	}
-	s.mu.Lock()
-	attempted, ok := s.backoffAttempted[st.DedupKey]
-	s.mu.Unlock()
-	if ok && attempted.After(ref) {
-		ref = attempted
-	}
-	return ref
 }
 
 func shouldSendBackoff(firstTriggeredAt, lastNotifiedAt, now time.Time) bool {
@@ -639,10 +877,6 @@ func shouldSendBackoff(firstTriggeredAt, lastNotifiedAt, now time.Time) bool {
 		return true
 	}
 	return false
-}
-
-func isMuted(mutedUntil *time.Time, now time.Time) bool {
-	return mutedUntil != nil && now.Before(*mutedUntil)
 }
 
 func (s *Service) handleOutboxDrafted(_ context.Context, ev event.Event) {
@@ -801,12 +1035,13 @@ func (s *Service) FlushAttentionWindow(ctx context.Context) {
 	}
 
 	_, _ = s.dispatch(ctx, dispatchItem{
-		DedupKey: "attention:batch",
-		Category: model.NotificationCategoryAttention,
-		Kind:     model.NotificationKindAttention,
-		Title:    model.SanitizeNotificationText(title, model.NotificationMaxTitleRunes),
-		Summary:  model.SanitizeNotificationText(summary, model.NotificationMaxSummaryRunes),
-		Link:     "/attention",
+		DedupKey:  "attention:batch",
+		Category:  model.NotificationCategoryAttention,
+		Kind:      model.NotificationKindAttention,
+		ItemCount: len(stillPending),
+		Title:     model.SanitizeNotificationText(title, model.NotificationMaxTitleRunes),
+		Summary:   model.SanitizeNotificationText(summary, model.NotificationMaxSummaryRunes),
+		Link:      "/attention",
 	})
 }
 
@@ -842,34 +1077,4 @@ func (s *Service) channelDisplay(ctx context.Context, channelID string) (name st
 		}
 	}
 	return channelID, ""
-}
-
-func parseExistingOutboxCount(title string) int {
-	var n int
-	if _, err := fmt.Sscanf(title, "%d outbox deliveries failed", &n); err == nil && n > 0 {
-		return n
-	}
-	return 1
-}
-
-func formatChannelOfflineTitle(chType, chName string) string {
-	switch strings.ToLower(strings.TrimSpace(chType)) {
-	case "telegram":
-		return "Telegram channel is offline"
-	case "slack":
-		return "Slack channel is offline"
-	case "feishu", "lark":
-		return "Feishu channel is offline"
-	case "dingtalk":
-		return "DingTalk channel is offline"
-	case "discord":
-		return "Discord channel is offline"
-	case "wechat", "wecom":
-		return "WeChat channel is offline"
-	default:
-		if chName != "" {
-			return fmt.Sprintf("%s channel is offline", chName)
-		}
-		return "Channel is offline"
-	}
 }

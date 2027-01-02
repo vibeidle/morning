@@ -159,7 +159,7 @@ it("opens the Settings library via Cmd+, and navigates Channels + to Channel set
   expect(await screen.findByRole("complementary", { name: shellText("ShellSettings") })).toBeTruthy();
   expect(localStorage.getItem("morning-settings-sidebar-open")).toBe("true");
   expect(settingsNav.getAllByRole("link").map(el => el.textContent)).toEqual([
-    "General", "Notifications", "Channels", "Storage", "Models", "About",
+    "General", "Alerts", "Notifications", "Channels", "Storage", "Models", "About",
   ]);
   expect(settingsNav.getAllByRole("button").map(el => el.textContent)).toEqual([
     "Network", "Tools & skills", "Plugins",
@@ -260,7 +260,7 @@ it("renders the 8-category settings accordion in exact order, expands Network an
 
   const settingsNav = within(await screen.findByRole("navigation", { name: shellText("ShellSettings") }));
   const topOrder = Array.from(settingsNav.getByRole("link", { name: "General" }).parentElement!.children).map(el => el.textContent?.trim());
-  expect(topOrder).toEqual(["General", "Notifications", "Network", "Channels", "Storage", "Models", "Tools & skills", "Plugins", "About"]);
+  expect(topOrder).toEqual(["General", "Alerts", "Notifications", "Network", "Channels", "Storage", "Models", "Tools & skills", "Plugins", "About"]);
 
   fireEvent.click(settingsNav.getByRole("button", { name: "Network" }));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe("/admin/network"));

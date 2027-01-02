@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { CheckCircle2, ChevronRight, CircleAlert, X } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { ChevronRight } from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page";
@@ -18,15 +18,17 @@ import { Badge, type Tone } from "@/components/ui/display";
 import { Field, FormRow, FormSection, Switch } from "@/components/ui/form";
 import { errorMessage } from "@/lib/api";
 import {
+  formatDeliveryTimestamp,
+  formatDeliveryTitle,
+  humanizeDeliveryError,
+} from "@/lib/notification-format";
+import {
   cloneNotificationConfig,
   DEFAULT_NOTIFICATION_CONFIG,
-  dismissNotificationState,
   fetchNotificationDeliveries,
   hasDesktopNotificationBridge,
   isSameNotificationConfig,
-  muteNotificationState,
   notificationConfigQuery,
-  notificationHealthQuery,
   notificationKeys,
   sendDesktopBridgeTest,
   sendNotificationTest,
@@ -34,92 +36,12 @@ import {
   useNotificationHealthEvents,
   type NotificationChannelKind,
   type NotificationConfigDTO,
+  type NotificationSourceFilterDTO,
   type NotificationSourceKey,
-  type NotificationStateResp,
 } from "@/lib/notifications";
-import { cn } from "@/lib/utils";
 import { formatMessage } from "@/locales/format-message";
 import { nt } from "@/locales/notifications";
 import { useLocale } from "@/locales/runtime";
-
-function formatShortTime(iso?: string): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
-function formatDeliveryTime(iso?: string): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-}
-
-function formatMuteUntil(iso?: string): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
-function formatDurationSince(iso?: string): string {
-  if (!iso) return "";
-  const start = Date.parse(iso);
-  if (!Number.isFinite(start)) return "";
-  const mins = Math.max(1, Math.floor((Date.now() - start) / 60_000));
-  if (mins < 60) return formatMessage(nt("healthDurationMinutes"), { minutes: mins });
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  if (hours < 24) return formatMessage(nt("healthDurationHours"), { hours, minutes: remMins });
-  const days = Math.floor(hours / 24);
-  const remHours = hours % 24;
-  return formatMessage(nt("healthDurationDays"), { days, hours: remHours });
-}
-
-function isMutedActive(item: NotificationStateResp): boolean {
-  if (!item.mutedUntil) return false;
-  const ts = Date.parse(item.mutedUntil);
-  return Number.isFinite(ts) && ts > Date.now();
-}
-
-function actionLabelForFault(kind?: string): string {
-  switch (kind) {
-    case "channel_offline":
-      return nt("healthActionChannel");
-    case "outbox_failed":
-      return nt("healthActionOutbox");
-    case "automation_failures":
-      return nt("healthActionAutomation");
-    case "webhook_drop":
-      return nt("healthActionWebhook");
-    default:
-      return nt("healthActionDefault");
-  }
-}
-
-function formatFaultMeta(item: NotificationStateResp): string {
-  const parts: string[] = [];
-  if (item.kind === "outbox_failed") {
-    if (item.firstTriggeredAt) {
-      parts.push(formatMessage(nt("healthFirstTriggered"), { time: formatShortTime(item.firstTriggeredAt) }));
-    }
-    if (item.summary) parts.push(item.summary);
-  } else {
-    if (item.summary) parts.push(item.summary);
-    if (item.firstTriggeredAt) {
-      const dur = formatDurationSince(item.firstTriggeredAt);
-      if (dur) parts.push(dur);
-    }
-    if (item.lastNotifiedAt) {
-      parts.push(formatMessage(nt("healthLastNotified"), { time: formatShortTime(item.lastNotifiedAt) }));
-    }
-  }
-  if (isMutedActive(item)) {
-    parts.push(formatMessage(nt("healthMutedUntil"), { time: formatMuteUntil(item.mutedUntil) }));
-  }
-  return parts.join(" · ");
-}
 
 function deliveryStatusBadge(status?: string): { label: string; tone: Tone } {
   switch (status) {
@@ -158,54 +80,89 @@ function deliveryChannelLabel(channel?: string): string {
       return nt("channelDesktop");
     case "im":
       return nt("channelIM");
-    case "webhook":
-      return nt("channelWebhook");
     default:
       return channel ?? "";
   }
 }
 
-function humanizeDeliveryError(code?: string): string {
-  if (!code) return "";
-  switch (code) {
-    case "im_target_offline":
-      return nt("errIMTargetOffline");
-    case "im_expired":
-      return nt("errIMExpired");
-    case "outbox_canceled":
-      return nt("errOutboxCanceled");
-    case "outbox_failed":
-      return nt("errOutboxFailed");
-    case "outbox_unavailable":
-      return nt("errOutboxUnavailable");
-    case "outbox_not_found":
-      return nt("errOutboxNotFound");
-    default:
-      if (/^[a-z0-9_]+$/.test(code)) {
-        return formatMessage(nt("errUnknownCode"), { code });
-      }
-      return code;
-  }
-}
-
-const ROUTE_SOURCES: Array<{
+const SOURCE_ROWS: Array<{
   key: NotificationSourceKey;
-  titleKey: "routeOpsTitle" | "routeAttentionTitle" | "routeCustomTitle";
-  descKey: "routeOpsDesc" | "routeAttentionDesc" | "routeCustomDesc";
+  titleKey: "sourceOpsTitle" | "sourceAttentionTitle" | "sourceCustomTitle";
+  descKey: "sourceOpsDesc" | "sourceAttentionDesc" | "sourceCustomDesc";
 }> = [
-  { key: "ops", titleKey: "routeOpsTitle", descKey: "routeOpsDesc" },
-  { key: "attention", titleKey: "routeAttentionTitle", descKey: "routeAttentionDesc" },
-  { key: "custom", titleKey: "routeCustomTitle", descKey: "routeCustomDesc" },
+  { key: "ops", titleKey: "sourceOpsTitle", descKey: "sourceOpsDesc" },
+  { key: "attention", titleKey: "sourceAttentionTitle", descKey: "sourceAttentionDesc" },
+  { key: "custom", titleKey: "sourceCustomTitle", descKey: "sourceCustomDesc" },
 ];
+
+function SourceGroup({
+  consumerKey,
+  consumerLabel,
+  noneMessage,
+  sources,
+  disabled,
+  onToggle,
+}: {
+  consumerKey: NotificationChannelKind;
+  consumerLabel: string;
+  noneMessage: string;
+  sources?: NotificationSourceFilterDTO;
+  disabled: boolean;
+  onToggle: (key: NotificationSourceKey, checked: boolean) => void;
+}) {
+  const allOff = !sources?.ops && !sources?.attention && !sources?.custom;
+  const labelID = `${consumerKey}-sources-label`;
+  return (
+    <div
+      role="group"
+      aria-labelledby={labelID}
+      data-sources={consumerKey}
+      className="px-3.5 pt-3 pb-2"
+    >
+      <div className="flex flex-wrap items-baseline gap-x-2 pb-1">
+        <span id={labelID} className="text-sm font-medium text-foreground">
+          {nt("sourcesHeading")}
+        </span>
+        {allOff && (
+          <span role="status" className="text-xs text-muted-foreground">
+            {noneMessage}
+          </span>
+        )}
+      </div>
+      {SOURCE_ROWS.map((row) => {
+        const title = nt(row.titleKey);
+        return (
+          <div
+            key={row.key}
+            data-source={row.key}
+            className="flex min-h-11 items-center justify-between gap-3 py-1"
+          >
+            <div className="grid min-w-0 flex-1 gap-0.5">
+              <span className="text-sm text-foreground">{title}</span>
+              <span className="text-xs text-muted-foreground">{nt(row.descKey)}</span>
+            </div>
+            <Switch
+              aria-label={formatMessage(nt("consumerSwitchAria"), {
+                consumer: consumerLabel,
+                source: title,
+              })}
+              disabled={disabled}
+              checked={Boolean(sources?.[row.key])}
+              onCheckedChange={(checked) => onToggle(row.key, checked)}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 export default function AdminNotificationsPage() {
   useLocale();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const primarySelectRef = useRef<HTMLButtonElement>(null);
 
   const configQuery = useQuery(notificationConfigQuery());
-  const healthQuery = useQuery(notificationHealthQuery());
   const deliveriesQuery = useInfiniteQuery({
     queryKey: notificationKeys.deliveries(),
     initialPageParam: undefined as string | undefined,
@@ -277,40 +234,23 @@ export default function AdminNotificationsPage() {
     setDraft((prev) => updater(cloneNotificationConfig(prev ?? savedConfig)));
   };
 
-  const muteMutation = useMutation({
-    mutationFn: ({ dedupKey, hours }: { dedupKey: string; hours: number }) =>
-      muteNotificationState(dedupKey, hours),
-    onSuccess: (_, vars) => {
-      void queryClient.invalidateQueries({ queryKey: notificationKeys.health() });
-      toast.success(vars.hours > 0 ? nt("healthMutedToast") : nt("healthUnmutedToast"));
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
-
-  const dismissMutation = useMutation({
-    mutationFn: dismissNotificationState,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: notificationKeys.health() });
-      toast.success(nt("healthDismissedToast"));
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
-
   const handleSave = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!configReady || isSaving) return;
     setSaveErrorRaw(undefined);
 
-    if (effectiveDraft.imEnabled && !effectiveDraft.imPrimary) {
+    const im = effectiveDraft.im;
+    if (im?.enabled && !im.primary) {
       setImPrimaryInvalid(true);
       primarySelectRef.current?.focus();
       return;
     }
     if (
-      effectiveDraft.imPrimary &&
-      effectiveDraft.imFallback &&
-      effectiveDraft.imPrimary.channelID === effectiveDraft.imFallback.channelID &&
-      effectiveDraft.imPrimary.sessionID === effectiveDraft.imFallback.sessionID
+      im?.enabled &&
+      im.primary &&
+      im.fallback &&
+      im.primary.channelID === im.fallback.channelID &&
+      im.primary.sessionID === im.fallback.sessionID
     ) {
       setImFallbackDuplicate(true);
       return;
@@ -346,7 +286,7 @@ export default function AdminNotificationsPage() {
         const bridgeRes = await sendDesktopBridgeTest(
           nt("pageTitle"),
           nt("desktopTestSent"),
-          Boolean(savedConfig.desktopSilent),
+          Boolean(savedConfig.desktop?.silent),
         );
         if (bridgeRes?.status === "denied") {
           setDesktopDenied(true);
@@ -377,9 +317,9 @@ export default function AdminNotificationsPage() {
         toast.success(nt("imTestSent"));
       } else if (res.status === "dispatched") {
         if (channel === "desktop") {
-          toast.success(hasDesktopNotificationBridge() ? nt("desktopTestSent") : nt("desktopTestBrowserHint"));
-        } else if (channel === "webhook") {
-          toast.success(nt("webhookTestDispatched"));
+          toast.success(
+            hasDesktopNotificationBridge() ? nt("desktopTestSent") : nt("desktopTestBrowserHint"),
+          );
         } else {
           toast.success(nt("imTestSent"));
         }
@@ -406,113 +346,18 @@ export default function AdminNotificationsPage() {
     }
   };
 
-  const healthItems = healthQuery.data?.items ?? [];
-
-  const updateRoute = (
-    source: NotificationSourceKey,
-    patch: Partial<{ enabled: boolean; desktop: boolean; im: boolean; webhook: boolean }>,
-  ) => {
-    updateDraft((prev) => ({
-      ...prev,
-      routes: {
-        ...prev.routes,
-        [source]: {
-          ...prev.routes?.[source],
-          ...patch,
-        },
-      },
-    }));
-  };
+  const desktopCfg = effectiveDraft.desktop;
+  const imCfg = effectiveDraft.im;
+  const desktopEnabled = Boolean(desktopCfg?.enabled);
+  const imEnabled = Boolean(imCfg?.enabled);
 
   return (
     <SettingsPageShell>
       <PageHeader title={nt("pageTitle")} />
 
       <SettingsPageContent>
-        <FormSection
-          divided={false}
-          title={nt("healthTitle")}
-          description={nt("healthDescription")}
-        >
-          <div data-notifications-health="">
-            <SettingsListCard>
-              {healthItems.length === 0 ? (
-                <div className="flex min-h-[52px] items-center gap-2.5 px-3.5 py-2 text-sm text-muted-foreground">
-                  <CheckCircle2 aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                  <span>{nt("healthAllNormal")}</span>
-                </div>
-              ) : (
-                healthItems.map((item) => {
-                  const muted = isMutedActive(item);
-                  const href = item.link && item.link.startsWith("/") ? item.link : "/admin/notifications";
-                  return (
-                    <div
-                      key={item.dedupKey}
-                      className="flex min-h-[52px] flex-wrap items-center gap-3 px-3.5 py-2.5"
-                    >
-                      <CircleAlert
-                        aria-hidden
-                        className={cn(
-                          "size-4 shrink-0",
-                          muted ? "text-muted-foreground" : "text-destructive",
-                        )}
-                      />
-                      <div className="grid min-w-0 flex-1 gap-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="truncate text-sm font-medium text-foreground">
-                            {item.title}
-                          </span>
-                          {muted && <Badge tone="neutral">{nt("healthMutedBadge")}</Badge>}
-                        </div>
-                        <span className="text-xs text-muted-foreground">{formatFaultMeta(item)}</span>
-                      </div>
-                      <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void navigate({ href })}
-                        >
-                          {actionLabelForFault(item.kind)}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="min-w-[100px]"
-                          disabled={muteMutation.isPending}
-                          onClick={() =>
-                            muteMutation.mutate({
-                              dedupKey: item.dedupKey ?? "",
-                              hours: muted ? 0 : 24,
-                            })
-                          }
-                        >
-                          {muted ? nt("healthUnmute") : nt("healthMute24h")}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={nt("healthDismissAria")}
-                          title={nt("healthDismissAria")}
-                          disabled={dismissMutation.isPending}
-                          onClick={() => dismissMutation.mutate(item.dedupKey ?? "")}
-                        >
-                          <X className="size-3.5" aria-hidden />
-                        </Button>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </SettingsListCard>
-          </div>
-        </FormSection>
-
         {!configReady && configQuery.isPending ? (
-          <div
-            role="status"
-            data-notifications-config-loading=""
-            className="border-t border-border-subtle pt-5"
-          >
+          <div role="status" data-notifications-config-loading="">
             <SettingsListCard>
               <div className="flex min-h-[120px] items-center px-3.5 py-4 text-sm text-muted-foreground">
                 {nt("configLoading")}
@@ -520,11 +365,7 @@ export default function AdminNotificationsPage() {
             </SettingsListCard>
           </div>
         ) : !configReady && configQuery.isError ? (
-          <div
-            role="alert"
-            data-notifications-config-error=""
-            className="border-t border-border-subtle pt-5"
-          >
+          <div role="alert" data-notifications-config-error="">
             <SettingsListCard>
               <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3 text-sm text-destructive">
                 <span>
@@ -537,415 +378,352 @@ export default function AdminNotificationsPage() {
             </SettingsListCard>
           </div>
         ) : (
-        <form
-          aria-label={nt("pageTitle")}
-          noValidate
-          onSubmit={handleSave}
-          className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-6 border-t border-border-subtle pt-5"
-        >
-          {configQuery.isError && (
-            <div
-              role="alert"
-              data-notifications-config-refetch-error=""
-              className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
-            >
-              <span>
-                {formatMessage(nt("configLoadFailed"), { error: errorMessage(configQuery.error) })}
-              </span>
-              <Button variant="outline" size="sm" onClick={() => void configQuery.refetch()}>
-                {nt("retry")}
-              </Button>
-            </div>
-          )}
-          {saveErrorRaw && (
-            <div
-              role="alert"
-              className="rounded-card border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
-            >
-              {formatMessage(nt("saveFailedPrefix"), { error: saveErrorRaw })}
-            </div>
-          )}
-
-          <FormSection
-            title={nt("channelsTitle")}
-            description={nt("channelsDescription")}
-            action={
-              isDirty ? (
-                <span className="text-xs text-muted-foreground">{nt("saveToTestHint")}</span>
-              ) : undefined
-            }
+          <form
+            aria-label={nt("pageTitle")}
+            noValidate
+            onSubmit={handleSave}
+            className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-6"
           >
-            <SettingsListCard>
-              <SettingsSwitchRow
-                title={nt("desktopTitle")}
-                description={
-                  desktopDenied ? (
-                    <span role="alert" className="text-destructive">
-                      {nt("desktopDeniedError")}
-                    </span>
-                  ) : (
-                    nt("desktopDescription")
-                  )
-                }
-                control={
-                  <>
-                    {effectiveDraft.desktopEnabled && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={isDirty || isSaving || testingChannel !== null}
-                        loading={testingChannel === "desktop"}
-                        onClick={() => void handleTest("desktop")}
-                      >
-                        {nt("sendTest")}
-                      </Button>
-                    )}
-                    <Switch
-                      aria-label={nt("desktopTitle")}
-                      disabled={isSaving}
-                      checked={Boolean(effectiveDraft.desktopEnabled)}
-                      onCheckedChange={(checked) => {
-                        setDesktopDenied(false);
-                        updateDraft((prev) => ({ ...prev, desktopEnabled: checked }));
-                      }}
-                    />
-                  </>
-                }
-              />
-
-              {effectiveDraft.desktopEnabled && (
-                <SettingsSwitchRow
-                  title={nt("silentTitle")}
-                  description={nt("silentDescription")}
-                  control={
-                    <Switch
-                      aria-label={nt("silentTitle")}
-                      disabled={isSaving}
-                      checked={Boolean(effectiveDraft.desktopSilent)}
-                      onCheckedChange={(checked) =>
-                        updateDraft((prev) => ({ ...prev, desktopSilent: checked }))
-                      }
-                    />
-                  }
-                />
-              )}
-
-              <div className="grid min-w-0">
-                <SettingsSwitchRow
-                  title={nt("imTitle")}
-                  description={nt("imDescription")}
-                  control={
-                    <>
-                      {effectiveDraft.imEnabled && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={isDirty || isSaving || testingChannel !== null}
-                          loading={testingChannel === "im"}
-                          onClick={() => void handleTest("im")}
-                        >
-                          {nt("sendTest")}
-                        </Button>
-                      )}
-                      <Switch
-                        aria-label={nt("imTitle")}
-                        disabled={isSaving}
-                        checked={Boolean(effectiveDraft.imEnabled)}
-                        onCheckedChange={(checked) => {
-                          setImPrimaryInvalid(false);
-                          setImFallbackDuplicate(false);
-                          updateDraft((prev) => ({ ...prev, imEnabled: checked }));
-                        }}
-                      />
-                    </>
-                  }
-                />
-
-                {effectiveDraft.imEnabled && (
-                  <div className="px-3.5 pt-1 pb-4">
-                    <FormRow cols={2}>
-                      <Field
-                        label={nt("imPrimaryLabel")}
-                        required
-                        fieldKey="imPrimary"
-                        error={imPrimaryInvalid ? nt("imPrimaryRequired") : undefined}
-                        hint={nt("imPrimaryHint")}
-                      >
-                        {(props) => (
-                          <NotificationSessionSelect
-                            ref={primarySelectRef}
-                            {...props}
-                            disabled={isSaving}
-                            ariaLabel={nt("imPrimaryLabel")}
-                            value={effectiveDraft.imPrimary}
-                            fallbackInfo={configQuery.data?.imPrimaryInfo}
-                            onChange={(next) => {
-                              setImPrimaryInvalid(false);
-                              if (
-                                next &&
-                                effectiveDraft.imFallback &&
-                                next.channelID === effectiveDraft.imFallback.channelID &&
-                                next.sessionID === effectiveDraft.imFallback.sessionID
-                              ) {
-                                setImFallbackDuplicate(true);
-                              } else {
-                                setImFallbackDuplicate(false);
-                              }
-                              updateDraft((prev) => ({ ...prev, imPrimary: next }));
-                            }}
-                          />
-                        )}
-                      </Field>
-
-                      <Field
-                        label={nt("imFallbackLabel")}
-                        fieldKey="imFallback"
-                        error={imFallbackDuplicate ? nt("imFallbackDuplicate") : undefined}
-                        hint={nt("imFallbackHint")}
-                      >
-                        {(props) => (
-                          <NotificationSessionSelect
-                            {...props}
-                            allowClear
-                            disabled={isSaving}
-                            ariaLabel={nt("imFallbackLabel")}
-                            value={effectiveDraft.imFallback}
-                            fallbackInfo={configQuery.data?.imFallbackInfo}
-                            onChange={(next) => {
-                              if (
-                                next &&
-                                effectiveDraft.imPrimary &&
-                                next.channelID === effectiveDraft.imPrimary.channelID &&
-                                next.sessionID === effectiveDraft.imPrimary.sessionID
-                              ) {
-                                setImFallbackDuplicate(true);
-                              } else {
-                                setImFallbackDuplicate(false);
-                              }
-                              updateDraft((prev) => ({ ...prev, imFallback: next }));
-                            }}
-                          />
-                        )}
-                      </Field>
-                    </FormRow>
-                  </div>
-                )}
-              </div>
-
-              <SettingsSwitchRow
-                title={nt("webhookTitle")}
-                description={
-                  <span>
-                    {nt("webhookDescription")}{" "}
-                    <Link
-                      to="/webhooks"
-                      className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
-                    >
-                      {nt("webhookManageLink")}
-                      <ChevronRight aria-hidden className="size-3" />
-                    </Link>
-                  </span>
-                }
-                control={
-                  <>
-                    {effectiveDraft.webhookEnabled && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={isDirty || isSaving || testingChannel !== null}
-                        loading={testingChannel === "webhook"}
-                        onClick={() => void handleTest("webhook")}
-                      >
-                        {nt("sendTest")}
-                      </Button>
-                    )}
-                    <Switch
-                      aria-label={nt("webhookTitle")}
-                      disabled={isSaving}
-                      checked={Boolean(effectiveDraft.webhookEnabled)}
-                      onCheckedChange={(checked) =>
-                        updateDraft((prev) => ({ ...prev, webhookEnabled: checked }))
-                      }
-                    />
-                  </>
-                }
-              />
-            </SettingsListCard>
-          </FormSection>
-
-          <FormSection title={nt("routingTitle")} description={nt("routingDescription")}>
-            <SettingsListCard>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[540px] border-collapse text-left">
-                  <thead>
-                    <tr className="border-b border-border-subtle text-xs text-muted-foreground">
-                      <th scope="col" className="whitespace-nowrap px-3.5 py-2 align-top font-medium">
-                        {nt("colSource")}
-                      </th>
-                      <th
-                        scope="col"
-                        className="w-[72px] whitespace-nowrap px-2 py-2 text-center align-top font-medium"
-                      >
-                        {nt("colMaster")}
-                      </th>
-                      <th
-                        scope="col"
-                        className="w-[84px] whitespace-nowrap border-l border-border-subtle px-2 py-2 text-center align-top font-medium"
-                      >
-                        <span className={effectiveDraft.desktopEnabled ? "text-foreground" : ""}>
-                          {nt("colDesktop")}
-                        </span>
-                        {!effectiveDraft.desktopEnabled && (
-                          <span className="block text-[11px] font-normal whitespace-nowrap">
-                            {nt("colChannelOff")}
-                          </span>
-                        )}
-                      </th>
-                      <th
-                        scope="col"
-                        className="w-[84px] whitespace-nowrap px-2 py-2 text-center align-top font-medium"
-                      >
-                        <span className={effectiveDraft.imEnabled ? "text-foreground" : ""}>
-                          {nt("colIM")}
-                        </span>
-                        {!effectiveDraft.imEnabled && (
-                          <span className="block text-[11px] font-normal whitespace-nowrap">
-                            {nt("colChannelOff")}
-                          </span>
-                        )}
-                      </th>
-                      <th
-                        scope="col"
-                        className="w-[84px] whitespace-nowrap px-2 py-2 text-center align-top font-medium"
-                      >
-                        <span className={effectiveDraft.webhookEnabled ? "text-foreground" : ""}>
-                          {nt("colWebhook")}
-                        </span>
-                        {!effectiveDraft.webhookEnabled && (
-                          <span className="block text-[11px] font-normal whitespace-nowrap">
-                            {nt("colChannelOff")}
-                          </span>
-                        )}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border-subtle">
-                    {ROUTE_SOURCES.map(({ key, titleKey, descKey }) => {
-                      const route = effectiveDraft.routes?.[key];
-                      const rowEnabled = Boolean(route?.enabled);
-                      const sourceTitle = nt(titleKey);
-                      return (
-                        <tr key={key}>
-                          <th scope="row" className="h-[56px] whitespace-nowrap px-3.5 py-2 align-middle font-normal">
-                            <span className="block whitespace-normal text-sm font-medium text-foreground">
-                              {sourceTitle}
-                            </span>
-                            <span className="mt-0.5 block whitespace-normal text-xs text-muted-foreground">
-                              {nt(descKey)}
-                            </span>
-                          </th>
-                          <td className="px-2 text-center align-middle">
-                            <span className="inline-flex align-middle">
-                              <Switch
-                                aria-label={formatMessage(nt("routeSwitchAria"), {
-                                  source: sourceTitle,
-                                  channel: nt("colMaster"),
-                                })}
-                                disabled={isSaving}
-                                checked={rowEnabled}
-                                onCheckedChange={(checked) => updateRoute(key, { enabled: checked })}
-                              />
-                            </span>
-                          </td>
-                          <td className="border-l border-border-subtle px-2 text-center align-middle">
-                            <span className="inline-flex align-middle">
-                              <Switch
-                                aria-label={formatMessage(nt("routeSwitchAria"), {
-                                  source: sourceTitle,
-                                  channel: nt("colDesktop"),
-                                })}
-                                disabled={isSaving || !rowEnabled || !effectiveDraft.desktopEnabled}
-                                checked={Boolean(route?.desktop)}
-                                onCheckedChange={(checked) => updateRoute(key, { desktop: checked })}
-                              />
-                            </span>
-                          </td>
-                          <td className="px-2 text-center align-middle">
-                            <span className="inline-flex align-middle">
-                              <Switch
-                                aria-label={formatMessage(nt("routeSwitchAria"), {
-                                  source: sourceTitle,
-                                  channel: nt("colIM"),
-                                })}
-                                disabled={isSaving || !rowEnabled || !effectiveDraft.imEnabled}
-                                checked={Boolean(route?.im)}
-                                onCheckedChange={(checked) => updateRoute(key, { im: checked })}
-                              />
-                            </span>
-                          </td>
-                          <td className="px-2 text-center align-middle">
-                            <span className="inline-flex align-middle">
-                              <Switch
-                                aria-label={formatMessage(nt("routeSwitchAria"), {
-                                  source: sourceTitle,
-                                  channel: nt("colWebhook"),
-                                })}
-                                disabled={isSaving || !rowEnabled || !effectiveDraft.webhookEnabled}
-                                checked={Boolean(route?.webhook)}
-                                onCheckedChange={(checked) => updateRoute(key, { webhook: checked })}
-                              />
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </SettingsListCard>
-          </FormSection>
-
-          <SettingsStickyFooter
-            className="-mx-4 docked:-mx-6"
-            left={
-              <button
-                type="button"
-                title={nt("resetTitle")}
-                disabled={isSaving}
-                onClick={handleReset}
-                className="rounded-control px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+            {configQuery.isError && (
+              <div
+                role="alert"
+                data-notifications-config-refetch-error=""
+                className="flex flex-wrap items-center justify-between gap-3 rounded-control bg-destructive-soft px-3 py-2 text-xs text-destructive"
               >
-                {nt("reset")}
-              </button>
-            }
-            status={isDirty ? nt("unsavedChanges") : undefined}
-            actions={
-              <>
-                <Button
-                  variant="outline"
-                  disabled={!isDirty || isSaving}
-                  onClick={handleCancel}
-                >
-                  {nt("cancel")}
+                <span>
+                  {formatMessage(nt("configLoadFailed"), { error: errorMessage(configQuery.error) })}
+                </span>
+                <Button variant="outline" size="sm" onClick={() => void configQuery.refetch()}>
+                  {nt("retry")}
                 </Button>
+              </div>
+            )}
+            {saveErrorRaw && (
+              <p
+                role="alert"
+                className="rounded-control bg-destructive-soft px-3 py-2 text-xs text-destructive"
+              >
+                {formatMessage(nt("saveFailedPrefix"), { error: saveErrorRaw })}
+              </p>
+            )}
+
+            <FormSection
+              title={nt("desktopSectionTitle")}
+              description={nt("desktopSectionDesc")}
+              action={
+                isDirty && desktopEnabled ? (
+                  <span role="status" data-test-blocked="desktop" className="text-xs text-muted-foreground">
+                    {nt("saveToTestHint")}
+                  </span>
+                ) : undefined
+              }
+            >
+              <div data-consumer="desktop">
+                <SettingsListCard>
+                  <SettingsSwitchRow
+                    title={nt("desktopTitle")}
+                    description={
+                      desktopDenied ? (
+                        <span role="alert" className="text-destructive">
+                          {nt("desktopDeniedError")}
+                        </span>
+                      ) : (
+                        nt("desktopDescription")
+                      )
+                    }
+                    control={
+                      <>
+                        {desktopEnabled && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-muted-foreground hover:text-foreground"
+                            disabled={isDirty || isSaving || testingChannel !== null}
+                            loading={testingChannel === "desktop"}
+                            title={isDirty ? nt("saveToTestHint") : undefined}
+                            aria-label={formatMessage(nt("sendTestAria"), {
+                              consumer: nt("desktopTitle"),
+                            })}
+                            onClick={() => void handleTest("desktop")}
+                          >
+                            {nt("sendTest")}
+                          </Button>
+                        )}
+                        <Switch
+                          aria-label={nt("desktopTitle")}
+                          disabled={isSaving}
+                          checked={desktopEnabled}
+                          onCheckedChange={(checked) => {
+                            setDesktopDenied(false);
+                            updateDraft((prev) => ({
+                              ...prev,
+                              desktop: { ...prev.desktop, enabled: checked },
+                            }));
+                          }}
+                        />
+                      </>
+                    }
+                  />
+
+                  {desktopEnabled && (
+                    <SettingsSwitchRow
+                      title={nt("silentTitle")}
+                      description={nt("silentDescription")}
+                      control={
+                        <Switch
+                          aria-label={nt("silentTitle")}
+                          disabled={isSaving}
+                          checked={Boolean(desktopCfg?.silent)}
+                          onCheckedChange={(checked) =>
+                            updateDraft((prev) => ({
+                              ...prev,
+                              desktop: { ...prev.desktop, silent: checked },
+                            }))
+                          }
+                        />
+                      }
+                    />
+                  )}
+
+                  {desktopEnabled && (
+                    <SourceGroup
+                      consumerKey="desktop"
+                      consumerLabel={nt("desktopTitle")}
+                      noneMessage={nt("sourcesNoneDesktop")}
+                      sources={desktopCfg?.sources}
+                      disabled={isSaving}
+                      onToggle={(key, checked) =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          desktop: {
+                            ...prev.desktop,
+                            sources: { ...prev.desktop?.sources, [key]: checked },
+                          },
+                        }))
+                      }
+                    />
+                  )}
+                </SettingsListCard>
+              </div>
+            </FormSection>
+
+            <FormSection
+              title={nt("imSectionTitle")}
+              description={nt("imSectionDesc")}
+              action={
+                isDirty && imEnabled ? (
+                  <span role="status" data-test-blocked="im" className="text-xs text-muted-foreground">
+                    {nt("saveToTestHint")}
+                  </span>
+                ) : undefined
+              }
+            >
+              <div data-consumer="im">
+                <SettingsListCard>
+                  <div>
+                    <SettingsSwitchRow
+                      title={nt("imTitle")}
+                      description={nt("imDescription")}
+                      control={
+                        <>
+                          {imEnabled && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-muted-foreground hover:text-foreground"
+                              disabled={isDirty || isSaving || testingChannel !== null}
+                              loading={testingChannel === "im"}
+                              title={isDirty ? nt("saveToTestHint") : undefined}
+                              aria-label={formatMessage(nt("sendTestAria"), {
+                                consumer: nt("imTitle"),
+                              })}
+                              onClick={() => void handleTest("im")}
+                            >
+                              {nt("sendTest")}
+                            </Button>
+                          )}
+                          <Switch
+                            aria-label={nt("imTitle")}
+                            disabled={isSaving}
+                            checked={imEnabled}
+                            onCheckedChange={(checked) => {
+                              setImPrimaryInvalid(false);
+                              setImFallbackDuplicate(false);
+                              updateDraft((prev) => ({
+                                ...prev,
+                                im: { ...prev.im, enabled: checked },
+                              }));
+                            }}
+                          />
+                        </>
+                      }
+                    />
+
+                    {imEnabled && (
+                      <div className="px-3.5 pt-1 pb-4">
+                        <FormRow cols={2}>
+                          <Field
+                            label={nt("imPrimaryLabel")}
+                            required
+                            fieldKey="imPrimary"
+                            error={imPrimaryInvalid ? nt("imPrimaryRequired") : undefined}
+                            hint={nt("imPrimaryHint")}
+                          >
+                            {(props) => (
+                              <NotificationSessionSelect
+                                ref={primarySelectRef}
+                                {...props}
+                                disabled={isSaving}
+                                ariaLabel={nt("imPrimaryLabel")}
+                                placeholder={nt("imSelectPlaceholder")}
+                                value={imCfg?.primary}
+                                fallbackInfo={configQuery.data?.imPrimaryInfo}
+                                onChange={(next) => {
+                                  setImPrimaryInvalid(false);
+                                  if (
+                                    next &&
+                                    imCfg?.fallback &&
+                                    next.channelID === imCfg.fallback.channelID &&
+                                    next.sessionID === imCfg.fallback.sessionID
+                                  ) {
+                                    setImFallbackDuplicate(true);
+                                  } else {
+                                    setImFallbackDuplicate(false);
+                                  }
+                                  updateDraft((prev) => ({
+                                    ...prev,
+                                    im: { ...prev.im, primary: next },
+                                  }));
+                                }}
+                              />
+                            )}
+                          </Field>
+
+                          <Field
+                            label={nt("imFallbackLabel")}
+                            fieldKey="imFallback"
+                            error={imFallbackDuplicate ? nt("imFallbackDuplicate") : undefined}
+                            hint={nt("imFallbackHint")}
+                          >
+                            {(props) => (
+                              <NotificationSessionSelect
+                                {...props}
+                                allowClear
+                                disabled={isSaving}
+                                ariaLabel={nt("imFallbackLabel")}
+                                placeholder={nt("imFallbackPlaceholder")}
+                                value={imCfg?.fallback}
+                                fallbackInfo={configQuery.data?.imFallbackInfo}
+                                onChange={(next) => {
+                                  if (
+                                    next &&
+                                    imCfg?.primary &&
+                                    next.channelID === imCfg.primary.channelID &&
+                                    next.sessionID === imCfg.primary.sessionID
+                                  ) {
+                                    setImFallbackDuplicate(true);
+                                  } else {
+                                    setImFallbackDuplicate(false);
+                                  }
+                                  updateDraft((prev) => ({
+                                    ...prev,
+                                    im: { ...prev.im, fallback: next },
+                                  }));
+                                }}
+                              />
+                            )}
+                          </Field>
+                        </FormRow>
+                      </div>
+                    )}
+                  </div>
+
+                  {imEnabled && (
+                    <SourceGroup
+                      consumerKey="im"
+                      consumerLabel={nt("imTitle")}
+                      noneMessage={nt("sourcesNoneIM")}
+                      sources={imCfg?.sources}
+                      disabled={isSaving}
+                      onToggle={(key, checked) =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          im: {
+                            ...prev.im,
+                            sources: { ...prev.im?.sources, [key]: checked },
+                          },
+                        }))
+                      }
+                    />
+                  )}
+                </SettingsListCard>
+              </div>
+            </FormSection>
+
+            <p data-webhook-note="" className="text-xs leading-5 text-muted-foreground">
+              {nt("webhookNotePrefix")}
+              <code className="font-mono">system.alert</code>
+              {nt("webhookNoteComma")}
+              <code className="font-mono">system.attention_reminder</code>
+              {nt("webhookNoteOr")}
+              <code className="font-mono">system.custom_notification</code>
+              {nt("webhookNoteSuffix")}
+              <Link
+                to="/webhooks"
+                className="ml-2 inline-flex items-center gap-0.5 rounded-control font-medium whitespace-nowrap text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {nt("webhookManageLink")}
+                <ChevronRight className="size-3" aria-hidden="true" />
+              </Link>
+            </p>
+
+            <SettingsStickyFooter
+              className="-mx-4 docked:-mx-6"
+              left={
                 <Button
-                  type="submit"
-                  loading={isSaving}
-                  disabled={!isDirty}
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="-ml-1.5 px-1.5 text-muted-foreground hover:text-foreground"
+                  title={nt("resetTitle")}
+                  disabled={isSaving}
+                  onClick={handleReset}
                 >
-                  {nt("save")}
+                  {nt("reset")}
                 </Button>
-              </>
-            }
-          />
-        </form>
+              }
+              status={
+                isDirty ? (
+                  <span role="status" className="text-foreground">
+                    {nt("unsavedChanges")}
+                  </span>
+                ) : undefined
+              }
+              actions={
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={!isDirty || isSaving}
+                    onClick={handleCancel}
+                  >
+                    {nt("cancel")}
+                  </Button>
+                  <Button
+                    type="submit"
+                    loading={isSaving}
+                    disabled={!isDirty || isSaving}
+                  >
+                    {nt("save")}
+                  </Button>
+                </>
+              }
+            />
+          </form>
         )}
 
-        <FormSection
-          title={nt("deliveriesTitle")}
-          description={nt("deliveriesDescription")}
-        >
-          <div data-notifications-deliveries="">
+        <FormSection title={nt("deliveriesTitle")} description={nt("deliveriesDescription")}>
+          <div data-deliveries="">
             <SettingsListCard>
               {allDeliveries.length === 0 ? (
                 <div className="flex min-h-[52px] items-center px-3.5 py-2 text-sm text-muted-foreground">
@@ -954,26 +732,26 @@ export default function AdminNotificationsPage() {
               ) : (
                 allDeliveries.map((item) => {
                   const badge = deliveryStatusBadge(item.status);
-                  const reason = humanizeDeliveryError(item.error);
-                  const meta = [
-                    formatDeliveryTime(item.createdAt),
+                  const title = formatDeliveryTitle(item);
+                  const errText = humanizeDeliveryError(item.error);
+                  const metaParts = [
+                    formatDeliveryTimestamp(item.createdAt),
                     deliveryCategoryLabel(item.category),
                     deliveryChannelLabel(item.channelKind),
-                    reason,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ");
+                    errText,
+                  ].filter(Boolean);
                   return (
                     <div
                       key={item.id}
+                      data-delivery=""
                       className="flex min-h-[52px] items-center gap-3 px-3.5 py-2"
                     >
                       <div className="grid min-w-0 flex-1 gap-0.5">
-                        <span className="truncate text-sm text-foreground" title={item.title}>
-                          {item.title}
+                        <span className="truncate text-sm text-foreground" title={title}>
+                          {title}
                         </span>
-                        <span className="truncate text-xs text-muted-foreground tabular">
-                          {meta}
+                        <span className="text-xs text-muted-foreground tabular wrap-anywhere">
+                          {metaParts.join(" · ")}
                         </span>
                       </div>
                       <Badge tone={badge.tone} className="shrink-0">
@@ -984,14 +762,13 @@ export default function AdminNotificationsPage() {
                 })
               )}
             </SettingsListCard>
-
             {hasMoreDeliveries && (
               <div className="mt-2 flex justify-center">
                 <Button
                   variant="ghost"
                   size="sm"
                   className="text-muted-foreground hover:text-foreground"
-                  loading={deliveriesQuery.isFetchingNextPage}
+                  disabled={deliveriesQuery.isFetchingNextPage}
                   onClick={() => void handleLoadMore()}
                 >
                   {deliveriesQuery.isFetchingNextPage ? nt("loadingMore") : nt("loadMore")}

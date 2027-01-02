@@ -1,7 +1,7 @@
 import { useLocation, useNavigate, type LinkProps } from "@tanstack/react-router";
 import { createContext, useCallback, useContext, useEffect, useRef } from "react";
 
-export type SettingsSection = "general" | "notifications" | "network" | "storage" | "channels" | "models" | "tools-skills" | "plugins" | "about";
+export type SettingsSection = "general" | "alerts" | "notifications" | "network" | "storage" | "channels" | "models" | "tools-skills" | "plugins" | "about";
 export type NetworkLeaf = "gateway" | "apikeys" | "remotes" | "webhooks";
 export type ToolsSkillsLeaf = "tools" | "mcp" | "skills";
 export type PluginsLeaf = "plugins-installed" | "plugins-discover" | "plugins-settings";
@@ -33,6 +33,7 @@ export function useSettingsModal() {
 
 export const settingsLinks = {
   general: { to: "/admin/system", search: {} },
+  alerts: { to: "/admin/alerts" },
   notifications: { to: "/admin/notifications" },
   gateway: { to: "/admin/network" },
   apikeys: { to: "/admin/apikeys" },

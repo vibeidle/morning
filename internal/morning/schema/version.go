@@ -77,8 +77,8 @@ var revisions = []Revision{
 	},
 	{
 		Version:  9,
-		SQLite:   "0a8201b0f5db90bcce469325fd62b0e049a0928608b481c13edfc4a3247bc578",
-		Postgres: "af7fd45e6a07bff983d8b75d7401b35d70525c55da4c16414b4707c7037e37b8",
+		SQLite:   "e86a2b0f727381d12118d4419bedda2daf2059392f73448fc1a3561e81fdcef1",
+		Postgres: "97e8a445cdec3a82e273dfc04acf531c61d2da4f30f80404512ae5e401d3bce5",
 	},
 }
 

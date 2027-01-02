@@ -1,5 +1,6 @@
-// Package notify implements the unified cross-cutting notification engine with strict three-source isolation
-// (Ops health, Attention approvals/questions, and Custom plugin/automation alerts).
+// Package notify implements the orthogonal producer-consumer notification architecture
+// with fault-domain alert convergence, cascade suppression, ACK/Clear lifecycle,
+// and independent Desktop and IM notification consumers.
 package notify
 
 import (
@@ -26,6 +27,7 @@ const (
 	defaultSweepInterval    = 15 * time.Minute
 	defaultOutboxWindow     = 30 * time.Second
 	defaultAttentionWindow  = 30 * time.Second
+	defaultBurstWindow      = 15 * time.Second
 	defaultIMExpireDuration = 30 * time.Minute
 	customDedupTTL          = 5 * time.Minute
 	customRateLimitWindow   = time.Minute
@@ -62,6 +64,7 @@ type Options struct {
 	SweepInterval    time.Duration
 	OutboxWindow     time.Duration
 	AttentionWindow  time.Duration
+	BurstWindow      time.Duration
 	IMExpireDuration time.Duration
 	DesktopSupported bool
 	DisableTimers    bool
@@ -69,19 +72,20 @@ type Options struct {
 
 type attentionPendingItem struct {
 	key     string
-	kind    string // "outbox" | "pending_action" | "chat_approval" | "chat_question"
+	kind    string
 	id      string
 	summary string
 }
 
 type outboxFailureBatch struct {
-	outboxIDs     map[string]struct{}
-	failedTargets int
-	lastChannel   string
+	channelID   string
+	channelName string
+	outboxIDs   map[string]struct{}
 }
 
-// Service owns notification configuration, active operational fault state, anti-spam backoff,
-// attention short-window coalescing, custom send throttling, and multi-channel dispatch.
+// Service owns notification consumer configuration, fault-domain operational alerts,
+// 15s burst coalescing, 6h/24h backoff, attention short-window coalescing,
+// custom send throttling, and built-in Desktop and IM delivery.
 type Service struct {
 	store            *db.Store
 	events           Events
@@ -92,25 +96,27 @@ type Service struct {
 	sweepInterval    time.Duration
 	outboxWindow     time.Duration
 	attentionWindow  time.Duration
+	burstWindow      time.Duration
 	imExpireDuration time.Duration
 	desktopSupported bool
 	disableTimers    bool
 
-	mu               sync.Mutex
-	started          bool
-	closed           bool
-	ctx              context.Context
-	cancel           context.CancelFunc
-	sub              *event.Subscription
-	wg               sync.WaitGroup
-	outboxTimer      *time.Timer
-	outboxBatch      outboxFailureBatch
-	outboxKnownCnt   int
-	attTimer         *time.Timer
-	attBatch         map[string]attentionPendingItem
-	customDedup      map[string]time.Time
-	customRate       map[string][]time.Time
-	backoffAttempted map[string]time.Time
+	mu             sync.Mutex
+	started        bool
+	closed         bool
+	ctx            context.Context
+	cancel         context.CancelFunc
+	sub            *event.Subscription
+	wg             sync.WaitGroup
+	outboxTimer    *time.Timer
+	outboxBatches  map[string]*outboxFailureBatch
+	burstTimer     *time.Timer
+	alertBurstKeys []string
+	alertBurstSet  map[string]bool
+	attTimer       *time.Timer
+	attBatch       map[string]attentionPendingItem
+	customDedup    map[string]time.Time
+	customRate     map[string][]time.Time
 }
 
 // New constructs a notification engine without subscribing or starting background workers.
@@ -131,6 +137,10 @@ func New(store *db.Store, events Events, opts Options) *Service {
 	if attentionWindow <= 0 {
 		attentionWindow = defaultAttentionWindow
 	}
+	burstWindow := opts.BurstWindow
+	if burstWindow <= 0 && !opts.DisableTimers {
+		burstWindow = defaultBurstWindow
+	}
 	imExpire := opts.IMExpireDuration
 	if imExpire <= 0 {
 		imExpire = defaultIMExpireDuration
@@ -142,14 +152,15 @@ func New(store *db.Store, events Events, opts Options) *Service {
 		sweepInterval:    sweepInterval,
 		outboxWindow:     outboxWindow,
 		attentionWindow:  attentionWindow,
+		burstWindow:      burstWindow,
 		imExpireDuration: imExpire,
 		desktopSupported: opts.DesktopSupported,
 		disableTimers:    opts.DisableTimers,
-		outboxBatch:      outboxFailureBatch{outboxIDs: map[string]struct{}{}},
+		outboxBatches:    map[string]*outboxFailureBatch{},
+		alertBurstSet:    map[string]bool{},
 		attBatch:         map[string]attentionPendingItem{},
 		customDedup:      map[string]time.Time{},
 		customRate:       map[string][]time.Time{},
-		backoffAttempted: map[string]time.Time{},
 	}
 }
 
@@ -260,6 +271,10 @@ func (s *Service) Close() error {
 		s.outboxTimer.Stop()
 		s.outboxTimer = nil
 	}
+	if s.burstTimer != nil {
+		s.burstTimer.Stop()
+		s.burstTimer = nil
+	}
 	if s.attTimer != nil {
 		s.attTimer.Stop()
 		s.attTimer = nil
@@ -280,7 +295,7 @@ func (s *Service) now() time.Time {
 	return s.clock().UTC()
 }
 
-// Config loads the persisted notification configuration, falling back to safe defaults when unset.
+// Config loads the persisted notification consumer configuration, falling back to safe defaults when unset.
 func (s *Service) Config(ctx context.Context) (model.NotificationConfig, error) {
 	cfg := model.DefaultNotificationConfig()
 	if s.store == nil {
@@ -302,7 +317,7 @@ func (s *Service) Config(ctx context.Context) (model.NotificationConfig, error) 
 	return cfg, nil
 }
 
-// ConfigView returns the notification configuration together with desktop capability and resolved IM target metadata.
+// ConfigView returns the consumer configuration together with desktop capability and resolved IM target metadata.
 func (s *Service) ConfigView(ctx context.Context) (model.NotificationConfigView, error) {
 	cfg, err := s.Config(ctx)
 	if err != nil {
@@ -315,11 +330,11 @@ func (s *Service) ConfigView(ctx context.Context) (model.NotificationConfigView,
 		Config:           cfg,
 		DesktopSupported: desktopSupported,
 	}
-	if cfg.IMPrimary != nil {
-		view.IMPrimaryInfo = s.resolveIMTargetInfo(ctx, *cfg.IMPrimary)
+	if cfg.IM.Primary != nil {
+		view.IMPrimaryInfo = s.resolveIMTargetInfo(ctx, *cfg.IM.Primary)
 	}
-	if cfg.IMFallback != nil {
-		view.IMFallbackInfo = s.resolveIMTargetInfo(ctx, *cfg.IMFallback)
+	if cfg.IM.Fallback != nil {
+		view.IMFallbackInfo = s.resolveIMTargetInfo(ctx, *cfg.IM.Fallback)
 	}
 	return view, nil
 }
@@ -368,14 +383,14 @@ func (s *Service) UpdateConfig(ctx context.Context, cfg model.NotificationConfig
 	if err := cfg.Validate(); err != nil {
 		return model.NotificationConfigView{}, err
 	}
-	if cfg.IMEnabled {
-		if cfg.IMPrimary != nil {
-			if err := s.validateIMTarget(ctx, *cfg.IMPrimary, "Primary"); err != nil {
+	if cfg.IM.Enabled {
+		if cfg.IM.Primary != nil {
+			if err := s.validateIMTarget(ctx, *cfg.IM.Primary, "Primary"); err != nil {
 				return model.NotificationConfigView{}, err
 			}
 		}
-		if cfg.IMFallback != nil {
-			if err := s.validateIMTarget(ctx, *cfg.IMFallback, "Fallback"); err != nil {
+		if cfg.IM.Fallback != nil {
+			if err := s.validateIMTarget(ctx, *cfg.IM.Fallback, "Fallback"); err != nil {
 				return model.NotificationConfigView{}, err
 			}
 		}
@@ -412,68 +427,181 @@ func (s *Service) validateIMTarget(ctx context.Context, target model.Notificatio
 	return nil
 }
 
-// Health returns the current snapshot of active operational faults.
-func (s *Service) Health(ctx context.Context) (model.NotificationHealthSnapshot, error) {
-	items, err := s.store.ListNotificationStates(ctx)
+// Alerts returns the current snapshot of active operational alerts enriched with channel types.
+func (s *Service) Alerts(ctx context.Context) (model.NotificationAlertsSnapshot, error) {
+	rows, err := s.store.ListNotificationStates(ctx)
 	if err != nil {
-		return model.NotificationHealthSnapshot{}, err
+		return model.NotificationAlertsSnapshot{}, err
 	}
-	return model.NotificationHealthSnapshot{
-		ActiveCount: len(items),
-		Items:       items,
+	items := make([]model.NotificationAlert, 0, len(rows))
+	channelTypes := map[string]string{}
+	unacked := 0
+	for _, st := range rows {
+		if st.AcknowledgedAt == nil {
+			unacked++
+		}
+		alert := model.NotificationAlertFromState(st, "")
+		if chID, ok := strings.CutPrefix(st.FaultDomain, "channel:"); ok && chID != "" {
+			if ct, cached := channelTypes[chID]; cached {
+				alert.ChannelType = ct
+			} else if s.store != nil {
+				if ch, err := s.store.Channel(ctx, chID); err == nil {
+					alert.ChannelType = ch.ChannelType
+				}
+				channelTypes[chID] = alert.ChannelType
+			}
+		}
+		items = append(items, alert)
+	}
+	return model.NotificationAlertsSnapshot{
+		ActiveCount:         len(items),
+		UnacknowledgedCount: unacked,
+		Items:               items,
 	}, nil
 }
 
-// Mute sets or clears muted_until on an active operational fault state.
-// durationHours == 0 clears the mute; durationHours < 0 defaults to 24 hours.
-func (s *Service) Mute(ctx context.Context, dedupKey string, durationHours int) (model.NotificationState, error) {
+// Ack sets or clears acknowledged_at on an active operational alert.
+// Acknowledging stops 6h/24h repeat reminders; unacknowledging resumes on the next due sweep.
+func (s *Service) Ack(ctx context.Context, dedupKey string, acknowledged bool) (model.NotificationAlert, error) {
 	key := strings.TrimSpace(dedupKey)
 	if key == "" {
-		return model.NotificationState{}, errors.ErrInvalidArgument.New("dedupKey is required.")
-	}
-	if durationHours < 0 {
-		durationHours = model.NotificationDefaultMuteHours
-	}
-	if durationHours > model.NotificationMaxMuteHours {
-		return model.NotificationState{}, errors.ErrInvalidArgument.Newf("durationHours cannot exceed %d.", model.NotificationMaxMuteHours)
+		return model.NotificationAlert{}, errors.ErrInvalidArgument.New("dedupKey is required.")
 	}
 	now := s.now()
-	var mutedUntil *time.Time
-	if durationHours > 0 {
-		t := now.Add(time.Duration(durationHours) * time.Hour)
-		mutedUntil = &t
+	var ackAt *time.Time
+	if acknowledged {
+		ackAt = &now
 	}
-	updated, err := s.store.UpdateNotificationStateMute(ctx, key, mutedUntil, now)
+	updated, err := s.store.UpdateNotificationStateAck(ctx, key, ackAt, now)
 	if err != nil {
-		return model.NotificationState{}, err
+		return model.NotificationAlert{}, err
 	}
 	s.publishHealth(ctx)
-	return updated, nil
+	alert := model.NotificationAlertFromState(updated, "")
+	if chID, ok := strings.CutPrefix(updated.FaultDomain, "channel:"); ok && chID != "" && s.store != nil {
+		if ch, chErr := s.store.Channel(ctx, chID); chErr == nil {
+			alert.ChannelType = ch.ChannelType
+		}
+	}
+	return alert, nil
 }
 
-// Dismiss manually deletes an active operational fault state.
-func (s *Service) Dismiss(ctx context.Context, dedupKey string) (bool, error) {
+// AckAll marks every currently unacknowledged operational alert as acknowledged.
+func (s *Service) AckAll(ctx context.Context) (int64, error) {
+	now := s.now()
+	count, err := s.store.AckAllNotificationStates(ctx, now)
+	if err != nil {
+		return 0, err
+	}
+	if count > 0 {
+		s.publishHealth(ctx)
+	}
+	return count, nil
+}
+
+// Clear removes a clearable operational alert and records anti-retrigger watermarks or drop acknowledgements.
+// Ongoing channel_offline alerts cannot be falsely cleared and return ErrInvalidArgument.
+func (s *Service) Clear(ctx context.Context, dedupKey string) (bool, error) {
 	key := strings.TrimSpace(dedupKey)
 	if key == "" {
 		return false, errors.ErrInvalidArgument.New("dedupKey is required.")
+	}
+	st, err := s.store.NotificationState(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	if st.Kind == model.NotificationKindChannelOffline {
+		return false, errors.ErrInvalidArgument.New("Ongoing channel offline alerts cannot be cleared; acknowledge the alert instead.")
+	}
+	now := s.now()
+	switch st.Kind {
+	case model.NotificationKindAutomationFailures:
+		if err := s.setClearWatermark(ctx, st.SourceID, now); err != nil {
+			return false, err
+		}
+	case model.NotificationKindWebhookDrop:
+		if st.SourceID != "" {
+			if _, err := s.store.AckWebhookDrops(ctx, base.WebhookID(st.SourceID), now); err != nil {
+				return false, err
+			}
+		}
 	}
 	_, deleted, err := s.store.DeleteNotificationState(ctx, key)
 	if err != nil {
 		return false, err
 	}
 	if deleted {
-		s.mu.Lock()
-		delete(s.backoffAttempted, key)
-		if key == outboxFailedDedupKey {
-			s.outboxKnownCnt = 0
-		}
-		s.mu.Unlock()
 		s.publishHealth(ctx)
 	}
 	return deleted, nil
 }
 
-// Deliveries returns paginated recent delivery receipts (newest first).
+func (s *Service) loadClearWatermarks(ctx context.Context) map[string]time.Time {
+	out := map[string]time.Time{}
+	if s.store == nil {
+		return out
+	}
+	raw, err := s.store.SettingValue(ctx, model.SettingNotificationsClearWatermarks)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return out
+	}
+	var stored map[string]string
+	if json.Unmarshal([]byte(raw), &stored) != nil {
+		return out
+	}
+	for k, v := range stored {
+		if ts, parseErr := time.Parse(time.RFC3339Nano, v); parseErr == nil {
+			out[k] = ts.UTC()
+		}
+	}
+	return out
+}
+
+func (s *Service) saveClearWatermarks(ctx context.Context, marks map[string]time.Time) error {
+	if s.store == nil {
+		return nil
+	}
+	encoded := make(map[string]string, len(marks))
+	for k, v := range marks {
+		encoded[k] = v.UTC().Format(time.RFC3339Nano)
+	}
+	raw, err := json.Marshal(encoded)
+	if err != nil {
+		return err
+	}
+	return s.store.SetSetting(ctx, model.SettingNotificationsClearWatermarks, string(raw), "Cleared automation failure alert watermarks")
+}
+
+func (s *Service) automationClearWatermark(ctx context.Context, automationID string) *time.Time {
+	marks := s.loadClearWatermarks(ctx)
+	if ts, ok := marks[automationID]; ok {
+		return &ts
+	}
+	return nil
+}
+
+func (s *Service) setClearWatermark(ctx context.Context, automationID string, ts time.Time) error {
+	if automationID == "" {
+		return nil
+	}
+	marks := s.loadClearWatermarks(ctx)
+	marks[automationID] = ts.UTC()
+	return s.saveClearWatermarks(ctx, marks)
+}
+
+func (s *Service) deleteClearWatermark(ctx context.Context, automationID string) {
+	if automationID == "" || s.store == nil {
+		return
+	}
+	marks := s.loadClearWatermarks(ctx)
+	if _, ok := marks[automationID]; !ok {
+		return
+	}
+	delete(marks, automationID)
+	_ = s.saveClearWatermarks(ctx, marks)
+}
+
+// Deliveries returns paginated recent built-in consumer delivery receipts (newest first).
 func (s *Service) Deliveries(ctx context.Context, beforeID base.NotificationDeliveryID, limit int) (model.NotificationDeliveriesPage, error) {
 	if beforeID != "" {
 		if err := beforeID.Validate(); err != nil {
@@ -490,7 +618,7 @@ func (s *Service) Deliveries(ctx context.Context, beforeID base.NotificationDeli
 	}, nil
 }
 
-// Test sends a single test notification through the specified channel strictly using saved configuration.
+// Test sends a single test notification through desktop or im strictly using saved configuration.
 func (s *Service) Test(ctx context.Context, channel string) (model.NotificationTestResult, error) {
 	cfg, err := s.Config(ctx)
 	if err != nil {
@@ -503,7 +631,7 @@ func (s *Service) Test(ctx context.Context, channel string) (model.NotificationT
 
 	switch channel {
 	case model.NotificationChannelDesktop:
-		if !cfg.DesktopEnabled {
+		if !cfg.Desktop.Enabled {
 			return model.NotificationTestResult{}, errors.ErrConflict.New("Desktop notifications are disabled.")
 		}
 		row, err := s.deliverDesktop(ctx, cfg, dispatchItem{
@@ -525,7 +653,7 @@ func (s *Service) Test(ctx context.Context, channel string) (model.NotificationT
 		}, nil
 
 	case model.NotificationChannelIM:
-		if !cfg.IMEnabled || cfg.IMPrimary == nil {
+		if !cfg.IM.Enabled || cfg.IM.Primary == nil {
 			return model.NotificationTestResult{}, errors.ErrConflict.New("IM notifications are disabled or primary chat is not configured.")
 		}
 		row, err := s.deliverIM(ctx, cfg, dispatchItem{
@@ -544,28 +672,6 @@ func (s *Service) Test(ctx context.Context, channel string) (model.NotificationT
 			Status:     row.Status,
 			DeliveryID: row.ID,
 			OutboxID:   row.OutboxID,
-			Error:      row.Error,
-		}, nil
-
-	case model.NotificationChannelWebhook:
-		if !cfg.WebhookEnabled {
-			return model.NotificationTestResult{}, errors.ErrConflict.New("Webhook notifications are disabled.")
-		}
-		row, err := s.deliverWebhook(ctx, dispatchItem{
-			DedupKey: dedupKey,
-			Category: model.NotificationCategoryTest,
-			Kind:     model.NotificationKindTest,
-			Title:    title,
-			Summary:  summary,
-			Link:     link,
-		})
-		if err != nil {
-			return model.NotificationTestResult{}, err
-		}
-		return model.NotificationTestResult{
-			Channel:    channel,
-			Status:     row.Status,
-			DeliveryID: row.ID,
 			Error:      row.Error,
 		}, nil
 
@@ -631,13 +737,14 @@ func (s *Service) SendCustom(ctx context.Context, callerID string, in model.Noti
 	s.mu.Unlock()
 
 	dispatched, err := s.dispatch(ctx, dispatchItem{
-		DedupKey: fullDedup,
-		Category: model.NotificationCategoryCustom,
-		Kind:     model.NotificationKindCustom,
-		Severity: severity,
-		Title:    title,
-		Summary:  summary,
-		Link:     link,
+		DedupKey:   fullDedup,
+		Category:   model.NotificationCategoryCustom,
+		Kind:       model.NotificationKindCustom,
+		SourceName: caller,
+		Severity:   severity,
+		Title:      title,
+		Summary:    summary,
+		Link:       link,
 	})
 	if err != nil {
 		return model.NotificationSendResult{}, err

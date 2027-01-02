@@ -13,30 +13,32 @@ type NotificationIMTargetDTO struct {
 	SessionID string `json:"sessionID" binding:"required"`
 }
 
-// NotificationRouteDTO configures delivery channel toggles for one notification source category.
-type NotificationRouteDTO struct {
-	Enabled bool `json:"enabled"`
-	Desktop bool `json:"desktop"`
-	IM      bool `json:"im"`
-	Webhook bool `json:"webhook"`
+// NotificationSourceFilterDTO selects which producer categories a consumer receives.
+type NotificationSourceFilterDTO struct {
+	Ops       bool `json:"ops"`
+	Attention bool `json:"attention"`
+	Custom    bool `json:"custom"`
 }
 
-// NotificationRoutesDTO groups routing toggles for ops, attention, and custom sources.
-type NotificationRoutesDTO struct {
-	Ops       NotificationRouteDTO `json:"ops"`
-	Attention NotificationRouteDTO `json:"attention"`
-	Custom    NotificationRouteDTO `json:"custom"`
+// DesktopNotificationConfigDTO configures the desktop app notification consumer.
+type DesktopNotificationConfigDTO struct {
+	Enabled bool                        `json:"enabled"`
+	Silent  bool                        `json:"silent"`
+	Sources NotificationSourceFilterDTO `json:"sources"`
 }
 
-// NotificationConfigDTO is the notification channel and routing configuration.
+// IMNotificationConfigDTO configures the IM chat notification consumer.
+type IMNotificationConfigDTO struct {
+	Enabled  bool                        `json:"enabled"`
+	Primary  *NotificationIMTargetDTO    `json:"primary,omitempty"`
+	Fallback *NotificationIMTargetDTO    `json:"fallback,omitempty"`
+	Sources  NotificationSourceFilterDTO `json:"sources"`
+}
+
+// NotificationConfigDTO holds independent desktop and IM consumer notification preferences.
 type NotificationConfigDTO struct {
-	DesktopEnabled bool                     `json:"desktopEnabled"`
-	DesktopSilent  bool                     `json:"desktopSilent"`
-	IMEnabled      bool                     `json:"imEnabled"`
-	IMPrimary      *NotificationIMTargetDTO `json:"imPrimary,omitempty"`
-	IMFallback     *NotificationIMTargetDTO `json:"imFallback,omitempty"`
-	WebhookEnabled bool                     `json:"webhookEnabled"`
-	Routes         NotificationRoutesDTO    `json:"routes"`
+	Desktop DesktopNotificationConfigDTO `json:"desktop"`
+	IM      IMNotificationConfigDTO      `json:"im"`
 }
 
 // NotificationIMTargetInfoResp describes resolved display metadata for a configured IM target.
@@ -60,68 +62,84 @@ type NotificationConfigResp struct {
 
 // NotificationTestReq is the request body for POST /api/v1/notifications/test.
 type NotificationTestReq struct {
-	Channel string `json:"channel" binding:"required" enums:"desktop,im,webhook"`
+	Channel string `json:"channel" binding:"required" enums:"desktop,im"`
 }
 
 // NotificationTestResp is returned by POST /api/v1/notifications/test.
 type NotificationTestResp struct {
-	Channel    string `json:"channel" enums:"desktop,im,webhook"`
+	Channel    string `json:"channel" enums:"desktop,im"`
 	Status     string `json:"status" enums:"dispatched,pending,sent,skipped,failed"`
 	DeliveryID string `json:"deliveryID,omitempty"`
 	OutboxID   string `json:"outboxID,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
 
-// NotificationStateResp represents one currently active operational fault.
-type NotificationStateResp struct {
+// NotificationAlertResp represents one active operational alert grouped by fault domain.
+type NotificationAlertResp struct {
 	DedupKey         string     `json:"dedupKey"`
+	FaultDomain      string     `json:"faultDomain"`
 	Kind             string     `json:"kind" enums:"channel_offline,automation_failures,outbox_failed,webhook_drop"`
 	SourceID         string     `json:"sourceID"`
+	SourceName       string     `json:"sourceName"`
+	ChannelType      string     `json:"channelType,omitempty"`
 	Title            string     `json:"title"`
 	Summary          string     `json:"summary"`
 	Link             string     `json:"link"`
+	OccurrenceCount  int        `json:"occurrenceCount"`
+	SuppressedCount  int        `json:"suppressedCount"`
 	FirstTriggeredAt time.Time  `json:"firstTriggeredAt"`
+	LastOccurredAt   time.Time  `json:"lastOccurredAt"`
 	LastNotifiedAt   *time.Time `json:"lastNotifiedAt,omitempty"`
-	MutedUntil       *time.Time `json:"mutedUntil,omitempty"`
+	AcknowledgedAt   *time.Time `json:"acknowledgedAt,omitempty"`
 	UpdatedAt        time.Time  `json:"updatedAt"`
 }
 
-// NotificationHealthResp is returned by GET /api/v1/notifications/health.
-type NotificationHealthResp struct {
-	ActiveCount int                     `json:"activeCount"`
-	Items       []NotificationStateResp `json:"items"`
+// NotificationAlertsResp is returned by GET /api/v1/notifications/alerts.
+type NotificationAlertsResp struct {
+	ActiveCount         int                     `json:"activeCount"`
+	UnacknowledgedCount int                     `json:"unacknowledgedCount"`
+	Items               []NotificationAlertResp `json:"items"`
 }
 
-// NotificationMuteReq is the request body for POST /api/v1/notifications/states/mute.
-type NotificationMuteReq struct {
-	DedupKey      string `json:"dedupKey" binding:"required"`
-	DurationHours *int   `json:"durationHours,omitempty"`
+// NotificationAckReq is the request body for POST /api/v1/notifications/alerts/ack.
+type NotificationAckReq struct {
+	DedupKey     string `json:"dedupKey" binding:"required"`
+	Acknowledged *bool  `json:"acknowledged,omitempty"`
 }
 
-// NotificationDismissReq is the request body for POST /api/v1/notifications/states/dismiss.
-type NotificationDismissReq struct {
+// NotificationAckAllResp is returned by POST /api/v1/notifications/alerts/ack-all.
+type NotificationAckAllResp struct {
+	AcknowledgedCount int `json:"acknowledgedCount"`
+}
+
+// NotificationClearReq is the request body for POST /api/v1/notifications/alerts/clear.
+type NotificationClearReq struct {
 	DedupKey string `json:"dedupKey" binding:"required"`
 }
 
-// NotificationDismissResp is returned by POST /api/v1/notifications/states/dismiss.
-type NotificationDismissResp struct {
-	Deleted bool `json:"deleted"`
+// NotificationClearResp is returned by POST /api/v1/notifications/alerts/clear.
+type NotificationClearResp struct {
+	Cleared bool `json:"cleared"`
 }
 
-// NotificationDeliveryResp represents one delivery receipt in GET /api/v1/notifications/deliveries.
+// NotificationDeliveryResp represents one Desktop or IM delivery receipt in GET /api/v1/notifications/deliveries.
 type NotificationDeliveryResp struct {
-	ID          string    `json:"id"`
-	DedupKey    string    `json:"dedupKey"`
-	Category    string    `json:"category" enums:"ops,attention,custom,test"`
-	Kind        string    `json:"kind"`
-	ChannelKind string    `json:"channelKind" enums:"desktop,im,webhook"`
-	Status      string    `json:"status" enums:"dispatched,pending,sent,skipped,failed"`
-	OutboxID    string    `json:"outboxID,omitempty"`
-	Title       string    `json:"title"`
-	Summary     string    `json:"summary"`
-	Link        string    `json:"link"`
-	Error       string    `json:"error,omitempty"`
-	CreatedAt   time.Time `json:"createdAt"`
+	ID             string    `json:"id"`
+	DedupKey       string    `json:"dedupKey"`
+	Category       string    `json:"category" enums:"ops,attention,custom,test"`
+	Kind           string    `json:"kind"`
+	FaultDomain    string    `json:"faultDomain"`
+	SourceName     string    `json:"sourceName"`
+	AlertEventType string    `json:"alertEventType,omitempty"`
+	ItemCount      int       `json:"itemCount"`
+	ChannelKind    string    `json:"channelKind" enums:"desktop,im"`
+	Status         string    `json:"status" enums:"dispatched,pending,sent,skipped,failed"`
+	OutboxID       string    `json:"outboxID,omitempty"`
+	Title          string    `json:"title"`
+	Summary        string    `json:"summary"`
+	Link           string    `json:"link"`
+	Error          string    `json:"error,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 
 // NotificationDeliveriesResp is returned by GET /api/v1/notifications/deliveries.
@@ -138,41 +156,34 @@ type NotificationDeliveriesQuery struct {
 
 func notificationConfigFromDTO(dto NotificationConfigDTO) model.NotificationConfig {
 	cfg := model.NotificationConfig{
-		DesktopEnabled: dto.DesktopEnabled,
-		DesktopSilent:  dto.DesktopSilent,
-		IMEnabled:      dto.IMEnabled,
-		WebhookEnabled: dto.WebhookEnabled,
-		Routes: model.NotificationRoutes{
-			Ops: model.NotificationRoute{
-				Enabled: dto.Routes.Ops.Enabled,
-				Desktop: dto.Routes.Ops.Desktop,
-				IM:      dto.Routes.Ops.IM,
-				Webhook: dto.Routes.Ops.Webhook,
+		Desktop: model.DesktopNotificationConfig{
+			Enabled: dto.Desktop.Enabled,
+			Silent:  dto.Desktop.Silent,
+			Sources: model.NotificationSourceFilter{
+				Ops:       dto.Desktop.Sources.Ops,
+				Attention: dto.Desktop.Sources.Attention,
+				Custom:    dto.Desktop.Sources.Custom,
 			},
-			Attention: model.NotificationRoute{
-				Enabled: dto.Routes.Attention.Enabled,
-				Desktop: dto.Routes.Attention.Desktop,
-				IM:      dto.Routes.Attention.IM,
-				Webhook: dto.Routes.Attention.Webhook,
-			},
-			Custom: model.NotificationRoute{
-				Enabled: dto.Routes.Custom.Enabled,
-				Desktop: dto.Routes.Custom.Desktop,
-				IM:      dto.Routes.Custom.IM,
-				Webhook: dto.Routes.Custom.Webhook,
+		},
+		IM: model.IMNotificationConfig{
+			Enabled: dto.IM.Enabled,
+			Sources: model.NotificationSourceFilter{
+				Ops:       dto.IM.Sources.Ops,
+				Attention: dto.IM.Sources.Attention,
+				Custom:    dto.IM.Sources.Custom,
 			},
 		},
 	}
-	if dto.IMPrimary != nil {
-		cfg.IMPrimary = &model.NotificationIMTarget{
-			ChannelID: base.ChannelID(dto.IMPrimary.ChannelID),
-			SessionID: dto.IMPrimary.SessionID,
+	if dto.IM.Primary != nil {
+		cfg.IM.Primary = &model.NotificationIMTarget{
+			ChannelID: base.ChannelID(dto.IM.Primary.ChannelID),
+			SessionID: dto.IM.Primary.SessionID,
 		}
 	}
-	if dto.IMFallback != nil {
-		cfg.IMFallback = &model.NotificationIMTarget{
-			ChannelID: base.ChannelID(dto.IMFallback.ChannelID),
-			SessionID: dto.IMFallback.SessionID,
+	if dto.IM.Fallback != nil {
+		cfg.IM.Fallback = &model.NotificationIMTarget{
+			ChannelID: base.ChannelID(dto.IM.Fallback.ChannelID),
+			SessionID: dto.IM.Fallback.SessionID,
 		}
 	}
 	return cfg
@@ -180,41 +191,34 @@ func notificationConfigFromDTO(dto NotificationConfigDTO) model.NotificationConf
 
 func notificationConfigResp(v model.NotificationConfigView) NotificationConfigResp {
 	cfg := NotificationConfigDTO{
-		DesktopEnabled: v.Config.DesktopEnabled,
-		DesktopSilent:  v.Config.DesktopSilent,
-		IMEnabled:      v.Config.IMEnabled,
-		WebhookEnabled: v.Config.WebhookEnabled,
-		Routes: NotificationRoutesDTO{
-			Ops: NotificationRouteDTO{
-				Enabled: v.Config.Routes.Ops.Enabled,
-				Desktop: v.Config.Routes.Ops.Desktop,
-				IM:      v.Config.Routes.Ops.IM,
-				Webhook: v.Config.Routes.Ops.Webhook,
+		Desktop: DesktopNotificationConfigDTO{
+			Enabled: v.Config.Desktop.Enabled,
+			Silent:  v.Config.Desktop.Silent,
+			Sources: NotificationSourceFilterDTO{
+				Ops:       v.Config.Desktop.Sources.Ops,
+				Attention: v.Config.Desktop.Sources.Attention,
+				Custom:    v.Config.Desktop.Sources.Custom,
 			},
-			Attention: NotificationRouteDTO{
-				Enabled: v.Config.Routes.Attention.Enabled,
-				Desktop: v.Config.Routes.Attention.Desktop,
-				IM:      v.Config.Routes.Attention.IM,
-				Webhook: v.Config.Routes.Attention.Webhook,
-			},
-			Custom: NotificationRouteDTO{
-				Enabled: v.Config.Routes.Custom.Enabled,
-				Desktop: v.Config.Routes.Custom.Desktop,
-				IM:      v.Config.Routes.Custom.IM,
-				Webhook: v.Config.Routes.Custom.Webhook,
+		},
+		IM: IMNotificationConfigDTO{
+			Enabled: v.Config.IM.Enabled,
+			Sources: NotificationSourceFilterDTO{
+				Ops:       v.Config.IM.Sources.Ops,
+				Attention: v.Config.IM.Sources.Attention,
+				Custom:    v.Config.IM.Sources.Custom,
 			},
 		},
 	}
-	if v.Config.IMPrimary != nil {
-		cfg.IMPrimary = &NotificationIMTargetDTO{
-			ChannelID: string(v.Config.IMPrimary.ChannelID),
-			SessionID: v.Config.IMPrimary.SessionID,
+	if v.Config.IM.Primary != nil {
+		cfg.IM.Primary = &NotificationIMTargetDTO{
+			ChannelID: string(v.Config.IM.Primary.ChannelID),
+			SessionID: v.Config.IM.Primary.SessionID,
 		}
 	}
-	if v.Config.IMFallback != nil {
-		cfg.IMFallback = &NotificationIMTargetDTO{
-			ChannelID: string(v.Config.IMFallback.ChannelID),
-			SessionID: v.Config.IMFallback.SessionID,
+	if v.Config.IM.Fallback != nil {
+		cfg.IM.Fallback = &NotificationIMTargetDTO{
+			ChannelID: string(v.Config.IM.Fallback.ChannelID),
+			SessionID: v.Config.IM.Fallback.SessionID,
 		}
 	}
 	resp := NotificationConfigResp{
@@ -246,29 +250,36 @@ func notificationConfigResp(v model.NotificationConfigView) NotificationConfigRe
 	return resp
 }
 
-func notificationStateResp(st model.NotificationState) NotificationStateResp {
-	return NotificationStateResp{
-		DedupKey:         st.DedupKey,
-		Kind:             st.Kind,
-		SourceID:         st.SourceID,
-		Title:            st.Title,
-		Summary:          st.Summary,
-		Link:             st.Link,
-		FirstTriggeredAt: st.FirstTriggeredAt,
-		LastNotifiedAt:   st.LastNotifiedAt,
-		MutedUntil:       st.MutedUntil,
-		UpdatedAt:        st.UpdatedAt,
+func notificationAlertResp(a model.NotificationAlert) NotificationAlertResp {
+	return NotificationAlertResp{
+		DedupKey:         a.DedupKey,
+		FaultDomain:      a.FaultDomain,
+		Kind:             a.Kind,
+		SourceID:         a.SourceID,
+		SourceName:       a.SourceName,
+		ChannelType:      a.ChannelType,
+		Title:            a.Title,
+		Summary:          a.Summary,
+		Link:             a.Link,
+		OccurrenceCount:  a.OccurrenceCount,
+		SuppressedCount:  a.SuppressedCount,
+		FirstTriggeredAt: a.FirstTriggeredAt,
+		LastOccurredAt:   a.LastOccurredAt,
+		LastNotifiedAt:   a.LastNotifiedAt,
+		AcknowledgedAt:   a.AcknowledgedAt,
+		UpdatedAt:        a.UpdatedAt,
 	}
 }
 
-func notificationHealthResp(snap model.NotificationHealthSnapshot) NotificationHealthResp {
-	items := make([]NotificationStateResp, 0, len(snap.Items))
-	for _, st := range snap.Items {
-		items = append(items, notificationStateResp(st))
+func notificationAlertsResp(snap model.NotificationAlertsSnapshot) NotificationAlertsResp {
+	items := make([]NotificationAlertResp, 0, len(snap.Items))
+	for _, a := range snap.Items {
+		items = append(items, notificationAlertResp(a))
 	}
-	return NotificationHealthResp{
-		ActiveCount: snap.ActiveCount,
-		Items:       items,
+	return NotificationAlertsResp{
+		ActiveCount:         snap.ActiveCount,
+		UnacknowledgedCount: snap.UnacknowledgedCount,
+		Items:               items,
 	}
 }
 
@@ -276,18 +287,22 @@ func notificationDeliveriesResp(page model.NotificationDeliveriesPage) Notificat
 	items := make([]NotificationDeliveryResp, 0, len(page.Items))
 	for _, d := range page.Items {
 		items = append(items, NotificationDeliveryResp{
-			ID:          string(d.ID),
-			DedupKey:    d.DedupKey,
-			Category:    d.Category,
-			Kind:        d.Kind,
-			ChannelKind: d.ChannelKind,
-			Status:      d.Status,
-			OutboxID:    d.OutboxID,
-			Title:       d.Title,
-			Summary:     d.Summary,
-			Link:        d.Link,
-			Error:       d.Error,
-			CreatedAt:   d.CreatedAt,
+			ID:             string(d.ID),
+			DedupKey:       d.DedupKey,
+			Category:       d.Category,
+			Kind:           d.Kind,
+			FaultDomain:    d.FaultDomain,
+			SourceName:     d.SourceName,
+			AlertEventType: d.AlertEventType,
+			ItemCount:      d.ItemCount,
+			ChannelKind:    d.ChannelKind,
+			Status:         d.Status,
+			OutboxID:       d.OutboxID,
+			Title:          d.Title,
+			Summary:        d.Summary,
+			Link:           d.Link,
+			Error:          d.Error,
+			CreatedAt:      d.CreatedAt,
 		})
 	}
 	return NotificationDeliveriesResp{

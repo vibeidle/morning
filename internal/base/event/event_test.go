@@ -49,7 +49,9 @@ func TestReservedSystemEvents(t *testing.T) {
 		ViewKVChanged,
 		EventOutcomeUpdated,
 		WebhookTest,
-		SystemNotification,
+		SystemAlert,
+		SystemAttentionReminder,
+		SystemCustomNotification,
 		SystemNotificationDesktop,
 		SystemNotificationHealth,
 	}

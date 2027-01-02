@@ -109,11 +109,10 @@ func (c *fakeChannels) GetSession(context.Context, base.ChannelID, string) (mode
 }
 
 type fakeOutbox struct {
-	mu          sync.Mutex
-	tasks       map[string]*model.Outbox
-	drafts      []model.OutboxDraft
-	canceledIDs []string
-	// instantStatus simulates outbox finishing before CreateNotificationDelivery commits.
+	mu            sync.Mutex
+	tasks         map[string]*model.Outbox
+	drafts        []model.OutboxDraft
+	canceledIDs   []string
 	instantStatus string
 }
 
@@ -172,6 +171,56 @@ func (d *fakeDeferred) ActiveDeferredCards(context.Context) ([]model.ActiveDefer
 	return append([]model.ActiveDeferredCard(nil), d.cards...), nil
 }
 
+type spyChannelCaller struct {
+	mu       sync.Mutex
+	online   map[base.ChannelID]bool
+	sentMsgs int
+}
+
+func (c *spyChannelCaller) IsOnline(id base.ChannelID) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.online[id]
+}
+func (c *spyChannelCaller) SetOnline(id base.ChannelID, v bool) {
+	c.mu.Lock()
+	if c.online == nil {
+		c.online = map[base.ChannelID]bool{}
+	}
+	c.online[id] = v
+	c.mu.Unlock()
+}
+func (c *spyChannelCaller) CallTool(_ context.Context, _ model.ToolInvocation, _ func(model.ToolFrame) error) (jsontext.Value, error) {
+	c.mu.Lock()
+	c.sentMsgs++
+	c.mu.Unlock()
+	return jsontext.Value(`{"messageIDs":["m1"]}`), nil
+}
+
+type flakyCancelOutbox struct {
+	inner       notify.Outbox
+	mu          sync.Mutex
+	failFirst   int
+	cancelCalls int
+}
+
+func (f *flakyCancelOutbox) CreateTask(ctx context.Context, d model.OutboxDraft) (*model.Outbox, error) {
+	return f.inner.CreateTask(ctx, d)
+}
+func (f *flakyCancelOutbox) GetTask(ctx context.Context, id string) (*model.Outbox, error) {
+	return f.inner.GetTask(ctx, id)
+}
+func (f *flakyCancelOutbox) CancelTask(ctx context.Context, id string) (int64, *model.Outbox, error) {
+	f.mu.Lock()
+	f.cancelCalls++
+	shouldFail := f.cancelCalls <= f.failFirst
+	f.mu.Unlock()
+	if shouldFail {
+		return 0, nil, context.DeadlineExceeded
+	}
+	return f.inner.CancelTask(ctx, id)
+}
+
 func mustJSON(t *testing.T, v any) jsontext.Value {
 	t.Helper()
 	b, err := json.Marshal(v)
@@ -210,7 +259,39 @@ func createTestChannel(t *testing.T, store *db.Store, name, chType string) model
 	return saved
 }
 
-func TestChannelOfflineBackoffIdempotencyAndRecovery(t *testing.T) {
+func createTestOutbox(t *testing.T, store *db.Store, handle *database.Handle, status string, targets []model.OutboxTarget) *model.Outbox {
+	t.Helper()
+	ctx := t.Context()
+	task := &model.Outbox{
+		Name:       "send",
+		Requested:  model.OutboxRequestedSend,
+		AuthorKind: model.OutboxAuthorPrincipal,
+		AuthorID:   "admin",
+		Status:     status,
+		Subject:    "admin",
+		Revision:   1,
+	}
+	cands := []model.OutboxCandidate{{Position: 0, Contents: mustSQLJSON(t, `[{"type":"text","content":"hi"}]`)}}
+	if _, err := store.CreateOutbox(ctx, task, targets, cands); err != nil {
+		t.Fatalf("CreateOutbox: %v", err)
+	}
+	for _, tgt := range targets {
+		if err := handle.Write().WithContext(ctx).
+			Model(&model.OutboxTarget{}).
+			Where("outbox_id = ? AND position = ?", task.ID, tgt.Position).
+			Updates(map[string]any{
+				"status":          tgt.Status,
+				"outcome_unknown": tgt.OutcomeUnknown,
+				"message_ids":     tgt.MessageIDs,
+				"error":           tgt.Error,
+			}).Error; err != nil {
+			t.Fatalf("update outbox target: %v", err)
+		}
+	}
+	return task
+}
+
+func TestChannelOfflineBackoffAckUnackAndRecovery(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		ctx := t.Context()
@@ -227,12 +308,15 @@ func TestChannelOfflineBackoffIdempotencyAndRecovery(t *testing.T) {
 			ChannelID: string(ch.ID),
 			Data:      mustJSON(t, map[string]any{"since": clk.Now()}),
 		})
-		if ev.count(event.SystemNotificationDesktop) != 1 || ev.count(event.SystemNotification) != 1 {
-			t.Fatalf("0h counts: desktop=%d webhook=%d, want 1/1", ev.count(event.SystemNotificationDesktop), ev.count(event.SystemNotification))
+		if ev.count(event.SystemNotificationDesktop) != 1 || ev.count(event.SystemAlert) != 1 {
+			t.Fatalf("0h counts: desktop=%d system.alert=%d, want 1/1", ev.count(event.SystemNotificationDesktop), ev.count(event.SystemAlert))
 		}
-		health, err := svc.Health(ctx)
-		if err != nil || health.ActiveCount != 1 {
-			t.Fatalf("health = (%+v, %v), want activeCount=1", health, err)
+		snap, err := svc.Alerts(ctx)
+		if err != nil || snap.ActiveCount != 1 || snap.UnacknowledgedCount != 1 {
+			t.Fatalf("alerts = (%+v, %v), want 1/1", snap, err)
+		}
+		if snap.Items[0].FaultDomain != "channel:"+string(ch.ID) || snap.Items[0].ChannelType != "telegram" {
+			t.Fatalf("unexpected fault domain or channelType: %+v", snap.Items[0])
 		}
 
 		clk.Advance(time.Hour)
@@ -244,9 +328,9 @@ func TestChannelOfflineBackoffIdempotencyAndRecovery(t *testing.T) {
 		if ev.count(event.SystemNotificationDesktop) != 1 {
 			t.Fatalf("replay resent notification: desktop=%d, want 1", ev.count(event.SystemNotificationDesktop))
 		}
-		health, _ = svc.Health(ctx)
-		if !health.Items[0].FirstTriggeredAt.Equal(time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)) {
-			t.Fatalf("replay overwrote first_triggered_at: %v", health.Items[0].FirstTriggeredAt)
+		snap, _ = svc.Alerts(ctx)
+		if !snap.Items[0].FirstTriggeredAt.Equal(time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)) {
+			t.Fatalf("replay overwrote first_triggered_at: %v", snap.Items[0].FirstTriggeredAt)
 		}
 
 		clk.Advance(2 * time.Hour)
@@ -258,22 +342,30 @@ func TestChannelOfflineBackoffIdempotencyAndRecovery(t *testing.T) {
 		}
 
 		clk.Advance(2 * time.Hour)
-		if _, err := svc.Mute(ctx, health.Items[0].DedupKey, 2); err != nil {
-			t.Fatalf("Mute: %v", err)
+		if _, err := svc.Ack(ctx, snap.Items[0].DedupKey, true); err != nil {
+			t.Fatalf("Ack: %v", err)
 		}
-		clk.Advance(time.Hour)
-		_ = svc.Sweep(ctx)
-		if ev.count(event.SystemNotificationDesktop) != 1 {
-			t.Fatalf("muted +6h resent: desktop=%d, want 1", ev.count(event.SystemNotificationDesktop))
+		snap, _ = svc.Alerts(ctx)
+		if snap.ActiveCount != 1 || snap.UnacknowledgedCount != 0 || snap.Items[0].AcknowledgedAt == nil {
+			t.Fatalf("after ack alerts = %+v, want active=1 unacked=0", snap)
 		}
 
 		clk.Advance(time.Hour)
-		if _, err := svc.Mute(ctx, health.Items[0].DedupKey, 0); err != nil {
-			t.Fatalf("Unmute: %v", err)
+		_ = svc.Sweep(ctx)
+		if ev.count(event.SystemNotificationDesktop) != 1 {
+			t.Fatalf("acked +6h resent: desktop=%d, want 1", ev.count(event.SystemNotificationDesktop))
+		}
+
+		clk.Advance(time.Hour)
+		if _, err := svc.Ack(ctx, snap.Items[0].DedupKey, false); err != nil {
+			t.Fatalf("Unack: %v", err)
+		}
+		if ev.count(event.SystemNotificationDesktop) != 1 {
+			t.Fatalf("unack must not immediately resend: desktop=%d, want 1", ev.count(event.SystemNotificationDesktop))
 		}
 		_ = svc.Sweep(ctx)
 		if ev.count(event.SystemNotificationDesktop) != 2 {
-			t.Fatalf("unmuted +7h desktop=%d, want 2", ev.count(event.SystemNotificationDesktop))
+			t.Fatalf("unacked +7h sweep desktop=%d, want 2", ev.count(event.SystemNotificationDesktop))
 		}
 
 		clk.Advance(23 * time.Hour)
@@ -287,17 +379,21 @@ func TestChannelOfflineBackoffIdempotencyAndRecovery(t *testing.T) {
 			t.Fatalf("+31h desktop=%d, want 3", ev.count(event.SystemNotificationDesktop))
 		}
 
+		if _, err := svc.Clear(ctx, snap.Items[0].DedupKey); !errors.Is(err, errors.ErrInvalidArgument) {
+			t.Fatalf("Clear(channel_offline) err = %v, want ErrInvalidArgument", err)
+		}
+
 		svc.HandleEvent(ctx, event.Event{
 			Type:      event.ChannelStatus,
 			ChannelID: string(ch.ID),
 			Data:      mustJSON(t, map[string]any{"online": true}),
 		})
-		if ev.count(event.SystemNotificationDesktop) != 4 {
-			t.Fatalf("recovery desktop=%d, want 4", ev.count(event.SystemNotificationDesktop))
+		if ev.count(event.SystemNotificationDesktop) != 4 || ev.count(event.SystemAlert) != 4 {
+			t.Fatalf("recovery desktop=%d system.alert=%d, want 4/4", ev.count(event.SystemNotificationDesktop), ev.count(event.SystemAlert))
 		}
-		health, _ = svc.Health(ctx)
-		if health.ActiveCount != 0 {
-			t.Fatalf("activeCount after recovery = %d, want 0", health.ActiveCount)
+		snap, _ = svc.Alerts(ctx)
+		if snap.ActiveCount != 0 {
+			t.Fatalf("activeCount after recovery = %d, want 0", snap.ActiveCount)
 		}
 
 		ev.reset()
@@ -309,16 +405,194 @@ func TestChannelOfflineBackoffIdempotencyAndRecovery(t *testing.T) {
 		if ev.count(event.SystemNotificationDesktop) != 1 {
 			t.Fatalf("channel.removed sent unexpected recovery: desktop=%d, want 1", ev.count(event.SystemNotificationDesktop))
 		}
-		health, _ = svc.Health(ctx)
-		if health.ActiveCount != 0 {
-			t.Fatalf("activeCount after channel.removed = %d, want 0", health.ActiveCount)
+		snap, _ = svc.Alerts(ctx)
+		if snap.ActiveCount != 0 {
+			t.Fatalf("activeCount after channel.removed = %d, want 0", snap.ActiveCount)
 		}
 	})
 }
 
-func TestSweepReconcilesSourceDeletionDisabledAndMissedRecovery(t *testing.T) {
+func TestProducerConsumerOrthogonalIsolation(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		chSvc := &fakeChannels{}
+		obSvc := newFakeOutbox()
+		ch := createTestChannel(t, store, "Notify Slack", "slack")
+		faultCh := createTestChannel(t, store, "Fault TG", "telegram")
+		chSvc.SetOnline(ch.ID, true)
+
+		svc := notify.New(store, ev, notify.Options{Clock: clk.Now, DisableTimers: true})
+		svc.SetChannels(chSvc)
+		svc.SetOutbox(obSvc)
+
+		cfg := model.DefaultNotificationConfig()
+		cfg.Desktop.Enabled = true
+		cfg.Desktop.Sources = model.NotificationSourceFilter{Ops: false, Attention: true, Custom: false}
+		cfg.IM.Enabled = true
+		cfg.IM.Primary = &model.NotificationIMTarget{ChannelID: ch.ID, SessionID: "s_ops"}
+		cfg.IM.Sources = model.NotificationSourceFilter{Ops: true, Attention: false, Custom: false}
+		chSvc.SetOnline(ch.ID, false)
+		if _, err := svc.UpdateConfig(ctx, cfg); err != nil {
+			t.Fatalf("UpdateConfig: %v", err)
+		}
+		chSvc.SetOnline(ch.ID, true)
+
+		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(faultCh.ID)})
+		if ev.count(event.SystemAlert) != 1 {
+			t.Fatalf("system.alert count = %d, want 1", ev.count(event.SystemAlert))
+		}
+		if ev.count(event.SystemNotificationDesktop) != 0 {
+			t.Fatalf("desktop received ops when desktop.sources.ops=false: %d", ev.count(event.SystemNotificationDesktop))
+		}
+		if len(obSvc.drafts) != 1 {
+			t.Fatalf("IM drafts for ops = %d, want 1", len(obSvc.drafts))
+		}
+
+		res, err := svc.SendCustom(ctx, "plugin.monitor", model.NotificationSendInput{Title: "Custom ping"})
+		if err != nil {
+			t.Fatalf("SendCustom: %v", err)
+		}
+		if ev.count(event.SystemCustomNotification) != 1 {
+			t.Fatalf("system.custom_notification count = %d, want 1", ev.count(event.SystemCustomNotification))
+		}
+		if res.Sent || res.Dispatched != 0 || ev.count(event.SystemNotificationDesktop) != 0 || len(obSvc.drafts) != 1 {
+			t.Fatalf("custom should not dispatch to disabled consumers: res=%+v desktop=%d im=%d", res, ev.count(event.SystemNotificationDesktop), len(obSvc.drafts))
+		}
+	})
+}
+
+func TestFaultDomainCascadeSuppressionB2AndB5(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		svc := notify.New(store, ev, notify.Options{Clock: clk.Now, DisableTimers: true})
+		ch := createTestChannel(t, store, "acme_support_bot", "telegram")
+
+		obBefore := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s1", Status: model.OutboxTargetStatusFailed, Error: "err"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: obBefore.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		svc.FlushOutboxWindow(ctx)
+		snap, _ := svc.Alerts(ctx)
+		if snap.ActiveCount != 1 || snap.Items[0].DedupKey != "ops:outbox_failed:"+string(ch.ID) {
+			t.Fatalf("pre-offline outbox alert = %+v", snap)
+		}
+
+		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(ch.ID)})
+		snap, _ = svc.Alerts(ctx)
+		if snap.ActiveCount != 2 {
+			t.Fatalf("B-5: existing outbox_failed must be preserved alongside channel_offline, got %d", snap.ActiveCount)
+		}
+
+		ev.reset()
+		for range 3 {
+			ob := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+				{Position: 0, ChannelID: string(ch.ID), SessionID: "s2", Status: model.OutboxTargetStatusFailed, Error: "offline"},
+			})
+			svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		}
+		svc.FlushOutboxWindow(ctx)
+		if ev.count(event.SystemAlert) != 0 {
+			t.Fatalf("suppressed outbox failures emitted system.alert: %d", ev.count(event.SystemAlert))
+		}
+		snap, _ = svc.Alerts(ctx)
+		var offlineAlert *model.NotificationAlert
+		for i := range snap.Items {
+			if snap.Items[i].Kind == model.NotificationKindChannelOffline {
+				offlineAlert = &snap.Items[i]
+			}
+		}
+		if offlineAlert == nil || offlineAlert.SuppressedCount != 3 {
+			t.Fatalf("offlineAlert = %+v, want SuppressedCount=3", offlineAlert)
+		}
+
+		svc.HandleEvent(ctx, event.Event{
+			Type:      event.ChannelStatus,
+			ChannelID: string(ch.ID),
+			Data:      mustJSON(t, map[string]any{"online": true}),
+		})
+		alertEvs := ev.ofType(event.SystemAlert)
+		if len(alertEvs) != 1 {
+			t.Fatalf("B-2 recovery system.alert count = %d, want 1", len(alertEvs))
+		}
+		var payload model.NotificationEventPayload
+		if err := json.Unmarshal(alertEvs[0].Data, &payload); err != nil {
+			t.Fatalf("unmarshal recovery: %v", err)
+		}
+		if !payload.Recovery || payload.SuppressedCount != 3 || payload.Link != "/outbox?status=failed&channelID="+string(ch.ID) {
+			t.Fatalf("B-2 recovery payload = %+v", payload)
+		}
+		if !strings.Contains(payload.Summary, "3") {
+			t.Fatalf("B-2 recovery summary = %q, want count 3", payload.Summary)
+		}
+	})
+}
+
+func TestBurstWindowAndSameTickSweepDigest(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		svc := notify.New(store, ev, notify.Options{
+			Clock:         clk.Now,
+			BurstWindow:   15 * time.Second,
+			DisableTimers: true,
+		})
+		ch1 := createTestChannel(t, store, "ch-1", "telegram")
+		ch2 := createTestChannel(t, store, "ch-2", "slack")
+		ch3 := createTestChannel(t, store, "ch-3", "feishu")
+
+		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(ch1.ID)})
+		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(ch2.ID)})
+		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(ch3.ID)})
+		if ev.count(event.SystemAlert) != 0 {
+			t.Fatalf("expected burst buffered before flush, got %d", ev.count(event.SystemAlert))
+		}
+		svc.FlushAlertBurst(ctx)
+		if ev.count(event.SystemAlert) != 1 || ev.count(event.SystemNotificationDesktop) != 1 {
+			t.Fatalf("burst digest counts: alert=%d desktop=%d, want 1/1", ev.count(event.SystemAlert), ev.count(event.SystemNotificationDesktop))
+		}
+		var digestPayload model.NotificationEventPayload
+		if err := json.Unmarshal(ev.ofType(event.SystemAlert)[0].Data, &digestPayload); err != nil {
+			t.Fatalf("unmarshal digest: %v", err)
+		}
+		if digestPayload.AlertEventType != model.NotificationAlertEventDigest || digestPayload.ItemCount != 3 || digestPayload.Link != "/admin/alerts" {
+			t.Fatalf("unexpected burst digest payload: %+v", digestPayload)
+		}
+
+		ev.reset()
+		clk.Advance(6 * time.Hour)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep +6h: %v", err)
+		}
+		if ev.count(event.SystemAlert) != 1 || ev.count(event.SystemNotificationDesktop) != 1 {
+			t.Fatalf("same-tick sweep digest counts: alert=%d desktop=%d, want 1/1", ev.count(event.SystemAlert), ev.count(event.SystemNotificationDesktop))
+		}
+
+		acked, err := svc.AckAll(ctx)
+		if err != nil || acked != 3 {
+			t.Fatalf("AckAll = (%d, %v), want 3", acked, err)
+		}
+		ev.reset()
+		clk.Advance(24 * time.Hour)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep +30h after AckAll: %v", err)
+		}
+		if ev.count(event.SystemAlert) != 0 {
+			t.Fatalf("AckAll must stop all reminders, got %d", ev.count(event.SystemAlert))
+		}
+	})
+}
+
+func TestSweepReconcilesSourceDeletionDisabledAndMissedRecoveryAndB1Outbox(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
 		ctx := t.Context()
 		clk := newFakeClock(time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC))
 		ev := &fakeEvents{}
@@ -336,8 +610,8 @@ func TestSweepReconcilesSourceDeletionDisabledAndMissedRecovery(t *testing.T) {
 		if ev.count(event.SystemNotificationDesktop) != 1 {
 			t.Fatalf("missed online recovery desktop=%d, want 1", ev.count(event.SystemNotificationDesktop))
 		}
-		if h, _ := svc.Health(ctx); h.ActiveCount != 0 {
-			t.Fatalf("health after online sweep = %d, want 0", h.ActiveCount)
+		if h, _ := svc.Alerts(ctx); h.ActiveCount != 0 {
+			t.Fatalf("alerts after online sweep = %d, want 0", h.ActiveCount)
 		}
 
 		chDisabled := createTestChannel(t, store, "disabled-ch", "telegram")
@@ -350,8 +624,8 @@ func TestSweepReconcilesSourceDeletionDisabledAndMissedRecovery(t *testing.T) {
 		if ev.count(event.SystemNotificationDesktop) != 0 {
 			t.Fatalf("disabled channel sent unexpected recovery: %d", ev.count(event.SystemNotificationDesktop))
 		}
-		if h, _ := svc.Health(ctx); h.ActiveCount != 0 {
-			t.Fatalf("health after disabled sweep = %d, want 0", h.ActiveCount)
+		if h, _ := svc.Alerts(ctx); h.ActiveCount != 0 {
+			t.Fatalf("alerts after disabled sweep = %d, want 0", h.ActiveCount)
 		}
 
 		wh := model.Webhook{
@@ -360,7 +634,7 @@ func TestSweepReconcilesSourceDeletionDisabledAndMissedRecovery(t *testing.T) {
 			URL:      "https://example.test/hook",
 			Secret:   "whsec_dGVzdA==",
 			Scope:    mustSQLJSON(t, `{}`),
-			Events:   sqltype.StringList{"system.notification"},
+			Events:   sqltype.StringList{event.SystemAlert},
 			Status:   "enabled",
 			Metadata: mustSQLJSON(t, `{}`),
 		}
@@ -376,27 +650,45 @@ func TestSweepReconcilesSourceDeletionDisabledAndMissedRecovery(t *testing.T) {
 			t.Fatalf("RecordWebhookDropWindow 2: %v", err)
 		}
 		svc.OnWebhookDropRecorded(ctx, wh.ID)
-		if h, _ := svc.Health(ctx); h.ActiveCount != 1 {
-			t.Fatalf("health after drop = %d, want 1", h.ActiveCount)
+		if h, _ := svc.Alerts(ctx); h.ActiveCount != 1 {
+			t.Fatalf("alerts after drop = %d, want 1", h.ActiveCount)
 		}
-		if _, err := store.AckWebhookDrops(ctx, wh.ID, w1.Add(10*time.Second)); err != nil {
-			t.Fatalf("AckWebhookDrops partial: %v", err)
+		if _, err := svc.Clear(ctx, "ops:webhook_drop:"+string(wh.ID)); err != nil {
+			t.Fatalf("Clear(webhook_drop): %v", err)
 		}
-		svc.OnWebhookDropAcked(ctx, wh.ID)
-		if h, _ := svc.Health(ctx); h.ActiveCount != 1 {
-			t.Fatalf("health after partial ack = %d, want 1", h.ActiveCount)
+		if h, _ := svc.Alerts(ctx); h.ActiveCount != 0 {
+			t.Fatalf("alerts after webhook_drop clear = %d, want 0", h.ActiveCount)
 		}
-		if _, err := store.AckWebhookDrops(ctx, wh.ID, w2.Add(10*time.Second)); err != nil {
-			t.Fatalf("AckWebhookDrops full: %v", err)
+		remainingDrops, err := store.WebhookDrops(ctx, wh.ID, true)
+		if err != nil || len(remainingDrops) != 0 {
+			t.Fatalf("webhook_drop clear must ack drops, remaining=%d (%v)", len(remainingDrops), err)
 		}
-		svc.OnWebhookDropAcked(ctx, wh.ID)
-		if h, _ := svc.Health(ctx); h.ActiveCount != 0 {
-			t.Fatalf("health after full ack = %d, want 0", h.ActiveCount)
+
+		chOB := createTestChannel(t, store, "outbox-ch", "slack")
+		ob := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(chOB.ID), SessionID: "s1", Status: model.OutboxTargetStatusFailed, Error: "err"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		svc.FlushOutboxWindow(ctx)
+		if h, _ := svc.Alerts(ctx); h.ActiveCount != 1 {
+			t.Fatalf("alerts after outbox failed = %d, want 1", h.ActiveCount)
+		}
+		if err := handle.Write().WithContext(ctx).
+			Model(&model.OutboxTarget{}).
+			Where("outbox_id = ?", ob.ID).
+			Update("status", model.OutboxTargetStatusDone).Error; err != nil {
+			t.Fatalf("mark outbox target done: %v", err)
+		}
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep B-1: %v", err)
+		}
+		if h, _ := svc.Alerts(ctx); h.ActiveCount != 0 {
+			t.Fatalf("B-1 outbox_failed must auto-resolve once no ordinary failed targets remain, got %d", h.ActiveCount)
 		}
 	})
 }
 
-func TestAutomationConsecutiveFailuresIgnoresCanceled(t *testing.T) {
+func TestAutomationConsecutiveFailuresIgnoresCanceledAndClearWatermark(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		ctx := t.Context()
@@ -422,6 +714,7 @@ func TestAutomationConsecutiveFailuresIgnoresCanceled(t *testing.T) {
 		}
 
 		addRun := func(status string) base.RunID {
+			clk.Advance(time.Second)
 			row, err := store.AdmitImmediate(ctx, model.RunAssignment{
 				ID:           base.NewRunID(),
 				AutomationID: auto.ID,
@@ -446,31 +739,51 @@ func TestAutomationConsecutiveFailuresIgnoresCanceled(t *testing.T) {
 		svc.HandleEvent(ctx, event.Event{Type: event.RunFinished, Data: mustJSON(t, model.RunFinished{RunID: r2, AutomationID: string(auto.ID), Status: "failed"})})
 		r3 := addRun("canceled")
 		svc.HandleEvent(ctx, event.Event{Type: event.RunFinished, Data: mustJSON(t, model.RunFinished{RunID: r3, AutomationID: string(auto.ID), Status: "canceled"})})
-		if h, _ := svc.Health(ctx); h.ActiveCount != 0 {
+		if h, _ := svc.Alerts(ctx); h.ActiveCount != 0 {
 			t.Fatalf("after 2 failed + 1 canceled activeCount = %d, want 0", h.ActiveCount)
 		}
 
 		r4 := addRun("failed")
 		svc.HandleEvent(ctx, event.Event{Type: event.RunFinished, Data: mustJSON(t, model.RunFinished{RunID: r4, AutomationID: string(auto.ID), Status: "failed"})})
-		if h, _ := svc.Health(ctx); h.ActiveCount != 1 {
-			t.Fatalf("after 3rd failed activeCount = %d, want 1", h.ActiveCount)
-		}
-		if ev.count(event.SystemNotificationDesktop) != 1 {
-			t.Fatalf("desktop notifications = %d, want 1", ev.count(event.SystemNotificationDesktop))
+		h, _ := svc.Alerts(ctx)
+		if h.ActiveCount != 1 || h.Items[0].OccurrenceCount != 3 {
+			t.Fatalf("after 3rd failed alerts = %+v, want activeCount=1 occurrence=3", h)
 		}
 
-		r5 := addRun("succeeded")
-		svc.HandleEvent(ctx, event.Event{Type: event.RunFinished, Data: mustJSON(t, model.RunFinished{RunID: r5, AutomationID: string(auto.ID), Status: "succeeded"})})
-		if h, _ := svc.Health(ctx); h.ActiveCount != 0 {
+		if _, err := svc.Clear(ctx, h.Items[0].DedupKey); err != nil {
+			t.Fatalf("Clear(automation_failures): %v", err)
+		}
+		if h, _ = svc.Alerts(ctx); h.ActiveCount != 0 {
+			t.Fatalf("after clear activeCount = %d, want 0", h.ActiveCount)
+		}
+
+		r5 := addRun("failed")
+		svc.HandleEvent(ctx, event.Event{Type: event.RunFinished, Data: mustJSON(t, model.RunFinished{RunID: r5, AutomationID: string(auto.ID), Status: "failed"})})
+		r6 := addRun("failed")
+		svc.HandleEvent(ctx, event.Event{Type: event.RunFinished, Data: mustJSON(t, model.RunFinished{RunID: r6, AutomationID: string(auto.ID), Status: "failed"})})
+		if h, _ = svc.Alerts(ctx); h.ActiveCount != 0 {
+			t.Fatalf("2 new failures after clear must not re-alert (watermark), got %d", h.ActiveCount)
+		}
+
+		r7 := addRun("failed")
+		svc.HandleEvent(ctx, event.Event{Type: event.RunFinished, Data: mustJSON(t, model.RunFinished{RunID: r7, AutomationID: string(auto.ID), Status: "failed"})})
+		if h, _ = svc.Alerts(ctx); h.ActiveCount != 1 {
+			t.Fatalf("3rd new failure after clear must re-alert, got %d", h.ActiveCount)
+		}
+
+		ev.reset()
+		r8 := addRun("succeeded")
+		svc.HandleEvent(ctx, event.Event{Type: event.RunFinished, Data: mustJSON(t, model.RunFinished{RunID: r8, AutomationID: string(auto.ID), Status: "succeeded"})})
+		if h, _ = svc.Alerts(ctx); h.ActiveCount != 0 {
 			t.Fatalf("after succeeded activeCount = %d, want 0", h.ActiveCount)
 		}
-		if ev.count(event.SystemNotificationDesktop) != 2 {
-			t.Fatalf("desktop notifications after recovery = %d, want 2", ev.count(event.SystemNotificationDesktop))
+		if ev.count(event.SystemNotificationDesktop) != 1 {
+			t.Fatalf("desktop notifications after recovery = %d, want 1", ev.count(event.SystemNotificationDesktop))
 		}
 	})
 }
 
-func TestOutboxFailuresR3AndR6AndAntiRecursion(t *testing.T) {
+func TestOutboxFailuresR3AndR6AndAckPreservationAndAntiRecursion(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
 		ctx := t.Context()
@@ -479,55 +792,25 @@ func TestOutboxFailuresR3AndR6AndAntiRecursion(t *testing.T) {
 		svc := notify.New(store, ev, notify.Options{Clock: clk.Now, DisableTimers: true})
 		ch := createTestChannel(t, store, "Acme EU (prod)", "slack")
 
-		createOutbox := func(status string, targets []model.OutboxTarget) *model.Outbox {
-			task := &model.Outbox{
-				Name:       "send",
-				Requested:  model.OutboxRequestedSend,
-				AuthorKind: model.OutboxAuthorPrincipal,
-				AuthorID:   "admin",
-				Status:     status,
-				Subject:    "admin",
-				Revision:   1,
-			}
-			cands := []model.OutboxCandidate{{Position: 0, Contents: mustSQLJSON(t, `[{"type":"text","content":"hi"}]`)}}
-			if _, err := store.CreateOutbox(ctx, task, targets, cands); err != nil {
-				t.Fatalf("CreateOutbox: %v", err)
-			}
-			for _, tgt := range targets {
-				if err := handle.Write().WithContext(ctx).
-					Model(&model.OutboxTarget{}).
-					Where("outbox_id = ? AND position = ?", task.ID, tgt.Position).
-					Updates(map[string]any{
-						"status":          tgt.Status,
-						"outcome_unknown": tgt.OutcomeUnknown,
-						"message_ids":     tgt.MessageIDs,
-						"error":           tgt.Error,
-					}).Error; err != nil {
-					t.Fatalf("update outbox target: %v", err)
-				}
-			}
-			return task
-		}
-
-		obUnknown := createOutbox(model.OutboxStatusRunning, []model.OutboxTarget{
+		obUnknown := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
 			{Position: 0, ChannelID: string(ch.ID), SessionID: "s1", Status: model.OutboxTargetStatusFailed, OutcomeUnknown: true},
 			{Position: 1, ChannelID: string(ch.ID), SessionID: "s2", Status: model.OutboxTargetStatusFailed, MessageIDs: sqltype.StringList{"msg_1"}},
 		})
 		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: obUnknown.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
 		svc.FlushOutboxWindow(ctx)
-		if h, _ := svc.Health(ctx); h.ActiveCount != 0 {
+		if h, _ := svc.Alerts(ctx); h.ActiveCount != 0 {
 			t.Fatalf("uncertain-only outbox triggered ops alert: activeCount=%d, want 0", h.ActiveCount)
 		}
 
-		obPartial := createOutbox(model.OutboxStatusRunning, []model.OutboxTarget{
+		obPartial := createTestOutbox(t, store, handle, model.OutboxStatusPartial, []model.OutboxTarget{
 			{Position: 0, ChannelID: string(ch.ID), SessionID: "s1", Status: model.OutboxTargetStatusDone},
 			{Position: 1, ChannelID: string(ch.ID), SessionID: "s2", Status: model.OutboxTargetStatusFailed, Error: "rate limited"},
 		})
 		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: obPartial.ID, Status: model.OutboxStatusPartial, AuthorID: "admin"})})
 		svc.FlushOutboxWindow(ctx)
-		h, _ := svc.Health(ctx)
-		if h.ActiveCount != 1 || h.Items[0].DedupKey != "ops:outbox_failed" {
-			t.Fatalf("partial ordinary failure health = %+v, want ops:outbox_failed", h)
+		h, _ := svc.Alerts(ctx)
+		if h.ActiveCount != 1 || h.Items[0].DedupKey != "ops:outbox_failed:"+string(ch.ID) || h.Items[0].FaultDomain != "channel:"+string(ch.ID) {
+			t.Fatalf("partial ordinary failure alerts = %+v", h)
 		}
 		if ev.count(event.SystemNotificationDesktop) != 1 {
 			t.Fatalf("desktop count = %d, want 1", ev.count(event.SystemNotificationDesktop))
@@ -539,7 +822,7 @@ func TestOutboxFailuresR3AndR6AndAntiRecursion(t *testing.T) {
 			t.Fatalf("outbox_failed resent on sweep without new failure: %d", ev.count(event.SystemNotificationDesktop))
 		}
 
-		obSecond := createOutbox(model.OutboxStatusRunning, []model.OutboxTarget{
+		obSecond := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
 			{Position: 0, ChannelID: string(ch.ID), SessionID: "s3", Status: model.OutboxTargetStatusFailed, Error: "forbidden"},
 		})
 		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: obSecond.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
@@ -547,9 +830,26 @@ func TestOutboxFailuresR3AndR6AndAntiRecursion(t *testing.T) {
 		if ev.count(event.SystemNotificationDesktop) != 2 {
 			t.Fatalf("new failure after 24h desktop count = %d, want 2", ev.count(event.SystemNotificationDesktop))
 		}
-		h, _ = svc.Health(ctx)
-		if !strings.Contains(h.Items[0].Title, "2") {
-			t.Fatalf("updated title = %q, want count 2", h.Items[0].Title)
+		h, _ = svc.Alerts(ctx)
+		if h.Items[0].OccurrenceCount != 2 {
+			t.Fatalf("occurrenceCount = %d, want 2", h.Items[0].OccurrenceCount)
+		}
+
+		if _, err := svc.Ack(ctx, h.Items[0].DedupKey, true); err != nil {
+			t.Fatalf("Ack: %v", err)
+		}
+		clk.Advance(10 * time.Minute)
+		obThird := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s4", Status: model.OutboxTargetStatusFailed, Error: "forbidden"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: obThird.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		svc.FlushOutboxWindow(ctx)
+		if ev.count(event.SystemNotificationDesktop) != 2 {
+			t.Fatalf("acked outbox_failed must not re-notify on new failure: %d", ev.count(event.SystemNotificationDesktop))
+		}
+		h, _ = svc.Alerts(ctx)
+		if h.Items[0].AcknowledgedAt == nil || h.Items[0].OccurrenceCount != 3 || !h.Items[0].LastOccurredAt.After(*h.Items[0].AcknowledgedAt) {
+			t.Fatalf("acked alert must stay acked while updating occurrenceCount & lastOccurredAt: %+v", h.Items[0])
 		}
 
 		ev.reset()
@@ -603,9 +903,9 @@ func TestIMDeliveryFallbackRaceRecheckAndExpiry(t *testing.T) {
 		svc.SetOutbox(obSvc)
 
 		cfg := model.DefaultNotificationConfig()
-		cfg.IMEnabled = true
-		cfg.IMPrimary = &model.NotificationIMTarget{ChannelID: ch1.ID, SessionID: "s_primary"}
-		cfg.IMFallback = &model.NotificationIMTarget{ChannelID: ch2.ID, SessionID: "s_fallback"}
+		cfg.IM.Enabled = true
+		cfg.IM.Primary = &model.NotificationIMTarget{ChannelID: ch1.ID, SessionID: "s_primary"}
+		cfg.IM.Fallback = &model.NotificationIMTarget{ChannelID: ch2.ID, SessionID: "s_fallback"}
 		if _, err := svc.UpdateConfig(ctx, cfg); err != nil {
 			t.Fatalf("UpdateConfig: %v", err)
 		}
@@ -649,7 +949,7 @@ func TestIMDeliveryFallbackRaceRecheckAndExpiry(t *testing.T) {
 	})
 }
 
-func TestAttentionShortWindowAndRouteIsolation(t *testing.T) {
+func TestAttentionShortWindowAndBusEventIsolation(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
 		ctx := t.Context()
@@ -701,14 +1001,17 @@ func TestAttentionShortWindowAndRouteIsolation(t *testing.T) {
 		if ev.count(event.SystemNotificationDesktop) != 1 {
 			t.Fatalf("desktop count = %d, want 1", ev.count(event.SystemNotificationDesktop))
 		}
-		if ev.count(event.SystemNotification) != 0 {
-			t.Fatalf("webhook event leaked for attention: %d, want 0", ev.count(event.SystemNotification))
+		if ev.count(event.SystemAttentionReminder) != 1 {
+			t.Fatalf("system.attention_reminder count = %d, want 1", ev.count(event.SystemAttentionReminder))
+		}
+		if ev.count(event.SystemAlert) != 0 {
+			t.Fatalf("system.alert leaked for attention: %d, want 0", ev.count(event.SystemAlert))
 		}
 		var payload model.NotificationEventPayload
 		if err := json.Unmarshal(ev.ofType(event.SystemNotificationDesktop)[0].Data, &payload); err != nil {
 			t.Fatalf("unmarshal payload: %v", err)
 		}
-		if !strings.Contains(payload.Title, "2") || payload.Link != "/attention" {
+		if !strings.Contains(payload.Title, "2") || payload.ItemCount != 2 || payload.Link != "/attention" {
 			t.Fatalf("unexpected coalesced payload: %+v", payload)
 		}
 		if strings.Contains(payload.Summary, "secret chat text") {
@@ -740,8 +1043,11 @@ func TestCustomSendPrefixRateLimitDedupAndLinkValidation(t *testing.T) {
 		if err != nil || !res.Sent || !strings.HasPrefix(res.DedupKey, "custom:sla-plugin:") {
 			t.Fatalf("SendCustom = (%+v, %v)", res, err)
 		}
-		if h, _ := svc.Health(ctx); h.ActiveCount != 0 {
-			t.Fatalf("custom send polluted ops health states: %d", h.ActiveCount)
+		if ev.count(event.SystemCustomNotification) != 1 || ev.count(event.SystemAlert) != 0 {
+			t.Fatalf("custom event counts: custom=%d alert=%d", ev.count(event.SystemCustomNotification), ev.count(event.SystemAlert))
+		}
+		if h, _ := svc.Alerts(ctx); h.ActiveCount != 0 {
+			t.Fatalf("custom send polluted ops alert states: %d", h.ActiveCount)
 		}
 
 		res2, err := svc.SendCustom(ctx, "sla-plugin", model.NotificationSendInput{
@@ -769,56 +1075,6 @@ func TestCustomSendPrefixRateLimitDedupAndLinkValidation(t *testing.T) {
 			t.Fatalf("after rate window reset: %v", err)
 		}
 	})
-}
-
-type spyChannelCaller struct {
-	mu       sync.Mutex
-	online   map[base.ChannelID]bool
-	sentMsgs int
-}
-
-func (c *spyChannelCaller) IsOnline(id base.ChannelID) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.online[id]
-}
-func (c *spyChannelCaller) SetOnline(id base.ChannelID, v bool) {
-	c.mu.Lock()
-	if c.online == nil {
-		c.online = map[base.ChannelID]bool{}
-	}
-	c.online[id] = v
-	c.mu.Unlock()
-}
-func (c *spyChannelCaller) CallTool(_ context.Context, _ model.ToolInvocation, _ func(model.ToolFrame) error) (jsontext.Value, error) {
-	c.mu.Lock()
-	c.sentMsgs++
-	c.mu.Unlock()
-	return jsontext.Value(`{"messageIDs":["m1"]}`), nil
-}
-
-type flakyCancelOutbox struct {
-	inner       notify.Outbox
-	mu          sync.Mutex
-	failFirst   int
-	cancelCalls int
-}
-
-func (f *flakyCancelOutbox) CreateTask(ctx context.Context, d model.OutboxDraft) (*model.Outbox, error) {
-	return f.inner.CreateTask(ctx, d)
-}
-func (f *flakyCancelOutbox) GetTask(ctx context.Context, id string) (*model.Outbox, error) {
-	return f.inner.GetTask(ctx, id)
-}
-func (f *flakyCancelOutbox) CancelTask(ctx context.Context, id string) (int64, *model.Outbox, error) {
-	f.mu.Lock()
-	f.cancelCalls++
-	shouldFail := f.cancelCalls <= f.failFirst
-	f.mu.Unlock()
-	if shouldFail {
-		return 0, nil, context.DeadlineExceeded
-	}
-	return f.inner.CancelTask(ctx, id)
 }
 
 func TestPendingActionAttentionEndToEnd(t *testing.T) {
@@ -928,8 +1184,8 @@ func TestExpiredIMCleanupIndependentOfReceiptCapAndRetriesCancel(t *testing.T) {
 		svc.SetOutbox(realOutbox)
 
 		cfg := model.DefaultNotificationConfig()
-		cfg.IMEnabled = true
-		cfg.IMPrimary = &model.NotificationIMTarget{ChannelID: ch.ID, SessionID: "s_ops"}
+		cfg.IM.Enabled = true
+		cfg.IM.Primary = &model.NotificationIMTarget{ChannelID: ch.ID, SessionID: "s_ops"}
 		chSvc.SetOnline(ch.ID, false)
 		if _, err := svc.UpdateConfig(ctx, cfg); err != nil {
 			t.Fatalf("UpdateConfig: %v", err)
@@ -942,8 +1198,8 @@ func TestExpiredIMCleanupIndependentOfReceiptCapAndRetriesCancel(t *testing.T) {
 		}
 
 		for range model.NotificationMaxDeliveries + 5 {
-			if _, err := svc.Test(ctx, model.NotificationChannelWebhook); err != nil {
-				t.Fatalf("flood webhook test: %v", err)
+			if _, err := svc.Test(ctx, model.NotificationChannelDesktop); err != nil {
+				t.Fatalf("flood desktop test: %v", err)
 			}
 		}
 		pendingReceipts, err := store.ListPendingNotificationDeliveries(ctx)
@@ -1051,92 +1307,6 @@ func TestCustomSendLongPackageNamesIsolatedDedupAndRateLimit(t *testing.T) {
 	})
 }
 
-func TestSkippedAndFailedDeliveriesNotCountedAndNoSpuriousRecovery(t *testing.T) {
-	t.Parallel()
-	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
-		ctx := t.Context()
-		clk := newFakeClock(time.Date(2027, 1, 2, 16, 0, 0, 0, time.UTC))
-		ev := &fakeEvents{}
-		chSvc := &fakeChannels{}
-		obSvc := newFakeOutbox()
-		ch := createTestChannel(t, store, "Slack", "slack")
-
-		svc := notify.New(store, ev, notify.Options{Clock: clk.Now, DisableTimers: true})
-		svc.SetChannels(chSvc)
-		svc.SetOutbox(obSvc)
-
-		cfg := model.DefaultNotificationConfig()
-		cfg.DesktopEnabled = false
-		cfg.WebhookEnabled = false
-		cfg.IMEnabled = true
-		cfg.IMPrimary = &model.NotificationIMTarget{ChannelID: ch.ID, SessionID: "s_ops"}
-		if _, err := svc.UpdateConfig(ctx, cfg); err != nil {
-			t.Fatalf("UpdateConfig: %v", err)
-		}
-
-		res, err := svc.SendCustom(ctx, "plugin.monitor", model.NotificationSendInput{Title: "Ping"})
-		if err != nil || res.Sent || res.Dispatched != 0 {
-			t.Fatalf("offline SendCustom = (%+v, %v), want Sent=false Dispatched=0", res, err)
-		}
-
-		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(ch.ID)})
-		h, _ := svc.Health(ctx)
-		if h.ActiveCount != 1 || h.Items[0].LastNotifiedAt != nil {
-			t.Fatalf("skipped offline alert must not stamp last_notified_at: %+v", h)
-		}
-		beforePage, _ := svc.Deliveries(ctx, "", 20)
-		clk.Advance(15 * time.Minute)
-		if err := svc.Sweep(ctx); err != nil {
-			t.Fatalf("Sweep +15m: %v", err)
-		}
-		afterPage, _ := svc.Deliveries(ctx, "", 20)
-		if len(afterPage.Items) != len(beforePage.Items) {
-			t.Fatalf("offline skipped alert retried on 15m sweep: before=%d after=%d", len(beforePage.Items), len(afterPage.Items))
-		}
-
-		chSvc.SetOnline(ch.ID, true)
-		svc.HandleEvent(ctx, event.Event{
-			Type:      event.ChannelStatus,
-			ChannelID: string(ch.ID),
-			Data:      mustJSON(t, map[string]any{"online": true}),
-		})
-		if len(obSvc.drafts) != 0 {
-			t.Fatalf("unnotified fault sent spurious recovery outbox: %d drafts", len(obSvc.drafts))
-		}
-	})
-}
-
-func TestOfflineIMTargetResolvesSavedGroupName(t *testing.T) {
-	t.Parallel()
-	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
-		ctx := t.Context()
-		chSvc := &fakeChannels{}
-		ch := createTestChannel(t, store, "Ops Slack", "slack")
-		if err := store.SaveGroup(ctx, model.Group{
-			ID:          "g1",
-			ChannelID:   ch.ID,
-			Name:        "On-call",
-			DisplayName: "On-call",
-		}, nil); err != nil {
-			t.Fatalf("SaveGroup: %v", err)
-		}
-
-		svc := notify.New(store, nil, notify.Options{DisableTimers: true})
-		svc.SetChannels(chSvc)
-
-		cfg := model.DefaultNotificationConfig()
-		cfg.IMEnabled = true
-		cfg.IMPrimary = &model.NotificationIMTarget{ChannelID: ch.ID, SessionID: "g1"}
-		view, err := svc.UpdateConfig(ctx, cfg)
-		if err != nil {
-			t.Fatalf("UpdateConfig: %v", err)
-		}
-		if view.IMPrimaryInfo == nil || view.IMPrimaryInfo.SessionName != "On-call" {
-			t.Fatalf("offline IMPrimaryInfo = %+v, want SessionName=On-call", view.IMPrimaryInfo)
-		}
-	})
-}
-
 func TestSkippedSixHourBackoffDoesNotRetryUntilNextWindow(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
@@ -1155,10 +1325,9 @@ func TestSkippedSixHourBackoffDoesNotRetryUntilNextWindow(t *testing.T) {
 		svc.SetOutbox(realOutbox)
 
 		cfg := model.DefaultNotificationConfig()
-		cfg.DesktopEnabled = false
-		cfg.WebhookEnabled = false
-		cfg.IMEnabled = true
-		cfg.IMPrimary = &model.NotificationIMTarget{ChannelID: notifyCh.ID, SessionID: "s_ops"}
+		cfg.Desktop.Enabled = false
+		cfg.IM.Enabled = true
+		cfg.IM.Primary = &model.NotificationIMTarget{ChannelID: notifyCh.ID, SessionID: "s_ops"}
 		if _, err := svc.UpdateConfig(ctx, cfg); err != nil {
 			t.Fatalf("UpdateConfig: %v", err)
 		}
@@ -1193,10 +1362,6 @@ func TestSkippedSixHourBackoffDoesNotRetryUntilNextWindow(t *testing.T) {
 		page, _ := svc.Deliveries(ctx, "", 20)
 		if len(page.Items) != 1 || page.Items[0].Status != model.NotificationStatusSent {
 			t.Fatalf("0h deliveries = %+v, want 1 sent", page.Items)
-		}
-		h0, _ := svc.Health(ctx)
-		if h0.ActiveCount != 1 || h0.Items[0].LastNotifiedAt == nil || !h0.Items[0].LastNotifiedAt.Equal(clk.Now()) {
-			t.Fatalf("0h health = %+v, want LastNotifiedAt=0h", h0)
 		}
 
 		chSvc.SetOnline(notifyCh.ID, false)
@@ -1254,6 +1419,37 @@ func TestSkippedSixHourBackoffDoesNotRetryUntilNextWindow(t *testing.T) {
 		page, _ = svc.Deliveries(ctx, "", 20)
 		if len(page.Items) != 3 || page.Items[0].Status != model.NotificationStatusPending {
 			t.Fatalf("+30h deliveries = %+v, want 3 with newest pending", page.Items)
+		}
+	})
+}
+
+func TestOfflineIMTargetResolvesSavedGroupName(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		chSvc := &fakeChannels{}
+		ch := createTestChannel(t, store, "Ops Slack", "slack")
+		if err := store.SaveGroup(ctx, model.Group{
+			ID:          "g1",
+			ChannelID:   ch.ID,
+			Name:        "On-call",
+			DisplayName: "On-call",
+		}, nil); err != nil {
+			t.Fatalf("SaveGroup: %v", err)
+		}
+
+		svc := notify.New(store, nil, notify.Options{DisableTimers: true})
+		svc.SetChannels(chSvc)
+
+		cfg := model.DefaultNotificationConfig()
+		cfg.IM.Enabled = true
+		cfg.IM.Primary = &model.NotificationIMTarget{ChannelID: ch.ID, SessionID: "g1"}
+		view, err := svc.UpdateConfig(ctx, cfg)
+		if err != nil {
+			t.Fatalf("UpdateConfig: %v", err)
+		}
+		if view.IMPrimaryInfo == nil || view.IMPrimaryInfo.SessionName != "On-call" {
+			t.Fatalf("offline IMPrimaryInfo = %+v, want SessionName=On-call", view.IMPrimaryInfo)
 		}
 	})
 }

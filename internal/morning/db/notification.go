@@ -14,7 +14,7 @@ import (
 	"github.com/vibeidle/morning/pkg/errors"
 )
 
-// NotificationState reads one active operational notification state by dedupKey.
+// NotificationState reads one active operational alert by dedupKey.
 func (s *Store) NotificationState(ctx context.Context, dedupKey string) (model.NotificationState, error) {
 	var row model.NotificationState
 	err := s.handle.Read().WithContext(ctx).Where("dedup_key = ?", dedupKey).First(&row).Error
@@ -24,11 +24,12 @@ func (s *Store) NotificationState(ctx context.Context, dedupKey string) (model.N
 	return row, err
 }
 
-// ListNotificationStates lists all currently active operational notification states, newest first.
+// ListNotificationStates lists all active operational alerts: unacknowledged first,
+// acknowledged second, ordered by last_occurred_at DESC within each group.
 func (s *Store) ListNotificationStates(ctx context.Context) ([]model.NotificationState, error) {
 	rows := []model.NotificationState{}
 	err := s.handle.Read().WithContext(ctx).
-		Order("first_triggered_at DESC, dedup_key ASC").
+		Order("CASE WHEN acknowledged_at IS NULL THEN 0 ELSE 1 END ASC, last_occurred_at DESC, dedup_key ASC").
 		Find(&rows).Error
 	return rows, err
 }
@@ -36,16 +37,7 @@ func (s *Store) ListNotificationStates(ctx context.Context) ([]model.Notificatio
 // CreateNotificationStateIfAbsent inserts state if dedup_key does not already exist.
 // It returns the current stored row and created=true only when this call inserted the row.
 func (s *Store) CreateNotificationStateIfAbsent(ctx context.Context, state model.NotificationState) (model.NotificationState, bool, error) {
-	state.FirstTriggeredAt = sqltype.NormalizeTime(state.FirstTriggeredAt)
-	state.UpdatedAt = sqltype.NormalizeTime(state.UpdatedAt)
-	if state.LastNotifiedAt != nil {
-		t := sqltype.NormalizeTime(*state.LastNotifiedAt)
-		state.LastNotifiedAt = &t
-	}
-	if state.MutedUntil != nil {
-		t := sqltype.NormalizeTime(*state.MutedUntil)
-		state.MutedUntil = &t
-	}
+	state = normalizeNotificationState(state)
 	var current model.NotificationState
 	var created bool
 	err := s.writeTx(ctx, func(tx *gorm.DB) error {
@@ -63,25 +55,38 @@ func (s *Store) CreateNotificationStateIfAbsent(ctx context.Context, state model
 	return current, created, err
 }
 
-// UpsertNotificationState inserts or updates an active operational notification state.
+// UpsertNotificationState inserts or updates an active operational alert state.
 func (s *Store) UpsertNotificationState(ctx context.Context, state model.NotificationState) error {
-	state.FirstTriggeredAt = sqltype.NormalizeTime(state.FirstTriggeredAt)
-	state.UpdatedAt = sqltype.NormalizeTime(state.UpdatedAt)
-	if state.LastNotifiedAt != nil {
-		t := sqltype.NormalizeTime(*state.LastNotifiedAt)
-		state.LastNotifiedAt = &t
-	}
-	if state.MutedUntil != nil {
-		t := sqltype.NormalizeTime(*state.MutedUntil)
-		state.MutedUntil = &t
-	}
+	state = normalizeNotificationState(state)
 	return s.handle.Write().WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "dedup_key"}},
 		UpdateAll: true,
 	}).Create(&state).Error
 }
 
-// UpdateNotificationStateLastNotified updates last_notified_at and updated_at for an existing state.
+func normalizeNotificationState(state model.NotificationState) model.NotificationState {
+	state.FirstTriggeredAt = sqltype.NormalizeTime(state.FirstTriggeredAt)
+	if state.LastOccurredAt.IsZero() {
+		state.LastOccurredAt = state.FirstTriggeredAt
+	} else {
+		state.LastOccurredAt = sqltype.NormalizeTime(state.LastOccurredAt)
+	}
+	if state.OccurrenceCount <= 0 {
+		state.OccurrenceCount = 1
+	}
+	state.UpdatedAt = sqltype.NormalizeTime(state.UpdatedAt)
+	if state.LastNotifiedAt != nil {
+		t := sqltype.NormalizeTime(*state.LastNotifiedAt)
+		state.LastNotifiedAt = &t
+	}
+	if state.AcknowledgedAt != nil {
+		t := sqltype.NormalizeTime(*state.AcknowledgedAt)
+		state.AcknowledgedAt = &t
+	}
+	return state
+}
+
+// UpdateNotificationStateLastNotified updates last_notified_at and updated_at for an existing alert.
 func (s *Store) UpdateNotificationStateLastNotified(ctx context.Context, dedupKey string, notifiedAt, updatedAt time.Time) error {
 	nt := sqltype.NormalizeTime(notifiedAt)
 	ut := sqltype.NormalizeTime(updatedAt)
@@ -94,21 +99,49 @@ func (s *Store) UpdateNotificationStateLastNotified(ctx context.Context, dedupKe
 		}).Error
 }
 
-// UpdateNotificationStateMute sets or clears muted_until on an active operational notification state.
-func (s *Store) UpdateNotificationStateMute(ctx context.Context, dedupKey string, mutedUntil *time.Time, updatedAt time.Time) (model.NotificationState, error) {
+// IncrementNotificationStateSuppressed atomically adds delta to suppressed_count on an active alert.
+func (s *Store) IncrementNotificationStateSuppressed(ctx context.Context, dedupKey string, delta int, occurredAt time.Time) (model.NotificationState, bool, error) {
+	if delta <= 0 {
+		delta = 1
+	}
+	ts := sqltype.NormalizeTime(occurredAt)
+	var updated model.NotificationState
+	var found bool
+	err := s.writeTx(ctx, func(tx *gorm.DB) error {
+		res := tx.Model(&model.NotificationState{}).
+			Where("dedup_key = ?", dedupKey).
+			Updates(map[string]any{
+				"suppressed_count": gorm.Expr("suppressed_count + ?", delta),
+				"last_occurred_at": ts,
+				"updated_at":       ts,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		found = true
+		return tx.Where("dedup_key = ?", dedupKey).First(&updated).Error
+	})
+	return updated, found, err
+}
+
+// UpdateNotificationStateAck sets or clears acknowledged_at on an active operational alert.
+func (s *Store) UpdateNotificationStateAck(ctx context.Context, dedupKey string, acknowledgedAt *time.Time, updatedAt time.Time) (model.NotificationState, error) {
 	ut := sqltype.NormalizeTime(updatedAt)
-	var muteVal any
-	if mutedUntil != nil {
-		t := sqltype.NormalizeTime(*mutedUntil)
-		muteVal = t
+	var ackVal any
+	if acknowledgedAt != nil {
+		t := sqltype.NormalizeTime(*acknowledgedAt)
+		ackVal = t
 	}
 	var updated model.NotificationState
 	err := s.writeTx(ctx, func(tx *gorm.DB) error {
 		res := tx.Model(&model.NotificationState{}).
 			Where("dedup_key = ?", dedupKey).
 			Updates(map[string]any{
-				"muted_until": muteVal,
-				"updated_at":  ut,
+				"acknowledged_at": ackVal,
+				"updated_at":      ut,
 			})
 		if res.Error != nil {
 			return res.Error
@@ -121,7 +154,20 @@ func (s *Store) UpdateNotificationStateMute(ctx context.Context, dedupKey string
 	return updated, err
 }
 
-// DeleteNotificationState removes an active operational notification state and returns its prior row when deleted.
+// AckAllNotificationStates marks all currently unacknowledged alerts as acknowledged.
+func (s *Store) AckAllNotificationStates(ctx context.Context, acknowledgedAt time.Time) (int64, error) {
+	ts := sqltype.NormalizeTime(acknowledgedAt)
+	res := s.handle.Write().WithContext(ctx).
+		Model(&model.NotificationState{}).
+		Where("acknowledged_at IS NULL").
+		Updates(map[string]any{
+			"acknowledged_at": ts,
+			"updated_at":      ts,
+		})
+	return res.RowsAffected, res.Error
+}
+
+// DeleteNotificationState removes an active operational alert and returns its prior row when deleted.
 func (s *Store) DeleteNotificationState(ctx context.Context, dedupKey string) (model.NotificationState, bool, error) {
 	var prev model.NotificationState
 	var deleted bool
@@ -258,17 +304,47 @@ func (s *Store) ListNotificationDeliveries(ctx context.Context, beforeID base.No
 }
 
 // RecentNonCanceledTerminalAutomationAssignments returns the newest terminal non-canceled, non-trial
-// run_assignments for automationID ordered newest-first by sequence.
-func (s *Store) RecentNonCanceledTerminalAutomationAssignments(ctx context.Context, automationID base.TaskID, limit int) ([]model.RunAssignment, error) {
+// run_assignments for automationID ordered newest-first by sequence. When since is non-nil, only
+// assignments with finished_at > since are returned.
+func (s *Store) RecentNonCanceledTerminalAutomationAssignments(ctx context.Context, automationID base.TaskID, since *time.Time, limit int) ([]model.RunAssignment, error) {
 	if automationID == "" || limit <= 0 {
 		return nil, nil
 	}
-	rows := []model.RunAssignment{}
-	err := s.handle.Read().WithContext(ctx).
+	q := s.handle.Read().WithContext(ctx).
 		Omit("config", "search_text").
-		Where("automation_id = ? AND run_kind <> ? AND status NOT IN ?", automationID, model.RunKindTrial, []string{"queued", "claimed", "running", "canceled"}).
-		Order("sequence DESC").
-		Limit(limit).
-		Find(&rows).Error
+		Where("automation_id = ? AND run_kind <> ? AND status NOT IN ?", automationID, model.RunKindTrial, []string{"queued", "claimed", "running", "canceled"})
+	if since != nil && !since.IsZero() {
+		q = q.Where("finished_at > ?", sqltype.NormalizeTime(*since))
+	}
+	rows := []model.RunAssignment{}
+	err := q.Order("sequence DESC").Limit(limit).Find(&rows).Error
 	return rows, err
+}
+
+// HasOrdinaryFailedOutboxTargets reports whether any failed/partial non-system:notify Outbox task
+// still has at least one ordinary failed target (non-unknown, and not failed-with-message-ids)
+// for channelID (or across all channels when channelID is empty).
+func (s *Store) HasOrdinaryFailedOutboxTargets(ctx context.Context, channelID string) (bool, error) {
+	q := s.handle.Read().WithContext(ctx).
+		Model(&model.OutboxTarget{}).
+		Joins("JOIN outbox ON outbox.id = outbox_targets.outbox_id").
+		Where("outbox.status IN ? AND outbox.author_id <> ?", []string{model.OutboxStatusFailed, model.OutboxStatusPartial}, model.NotificationOutboxAuthorID).
+		Where("outbox_targets.status IN ? AND outbox_targets.outcome_unknown = ?", []string{model.OutboxTargetStatusFailed, model.OutboxTargetStatusDeniedByPlugin}, false)
+	if channelID != "" {
+		q = q.Where("outbox_targets.channel_id = ?", channelID)
+	}
+	rows := []model.OutboxTarget{}
+	if err := q.Select("outbox_targets.status, outbox_targets.outcome_unknown, outbox_targets.message_ids").Find(&rows).Error; err != nil {
+		return false, err
+	}
+	for _, tgt := range rows {
+		if tgt.OutcomeUnknown {
+			continue
+		}
+		if tgt.Status == model.OutboxTargetStatusFailed && len(tgt.MessageIDs) > 0 {
+			continue
+		}
+		return true, nil
+	}
+	return false, nil
 }

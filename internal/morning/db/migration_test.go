@@ -81,8 +81,8 @@ func TestEmptyMigrationBuildsCurrentSchema(t *testing.T) {
 				"channels":                  {"morning_id", "name", "alias", "display_name"},
 				"chat_sessions":             {"provider_id", "frozen_context"},
 				"plugin_packages":           {"origin", "approved_by", "auto_update_policy", "visibility_override", "forked_from_json", "approved_capabilities_json", "accepted_mounts_json", "pinned_pages_json", "secret_keys_json"},
-				"notification_states":       {"dedup_key", "kind", "source_id", "title", "summary", "link", "first_triggered_at", "last_notified_at", "muted_until", "updated_at"},
-				"notification_deliveries":   {"id", "dedup_key", "category", "kind", "channel_kind", "status", "outbox_id", "title", "summary", "link", "error", "created_at"},
+				"notification_states":       {"dedup_key", "fault_domain", "kind", "source_id", "source_name", "title", "summary", "link", "occurrence_count", "suppressed_count", "first_triggered_at", "last_occurred_at", "last_notified_at", "acknowledged_at", "updated_at"},
+				"notification_deliveries":   {"id", "dedup_key", "category", "kind", "fault_domain", "source_name", "alert_event_type", "item_count", "channel_kind", "status", "outbox_id", "title", "summary", "link", "error", "created_at"},
 			} {
 				for _, column := range columns {
 					if !handle.Read().Migrator().HasColumn(table, column) {

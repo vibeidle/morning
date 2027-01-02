@@ -29,11 +29,18 @@ const (
 	NotificationKindTest               = "test"
 )
 
-// Notification delivery channel kinds.
+// Notification alert event types emitted on system.alert and stored on delivery receipts.
+const (
+	NotificationAlertEventTriggered = "triggered"
+	NotificationAlertEventReminder  = "reminder"
+	NotificationAlertEventDigest    = "digest"
+	NotificationAlertEventResolved  = "resolved"
+)
+
+// Notification built-in consumer channel kinds (webhooks subscribe directly to Event Bus).
 const (
 	NotificationChannelDesktop = "desktop"
 	NotificationChannelIM      = "im"
-	NotificationChannelWebhook = "webhook"
 )
 
 // Notification delivery statuses.
@@ -63,8 +70,6 @@ const (
 	NotificationMaxSummaryRunes  = 300
 	NotificationMaxDedupKeyRunes = 128
 	NotificationMaxErrorRunes    = 200
-	NotificationDefaultMuteHours = 24
-	NotificationMaxMuteHours     = 24 * 30
 )
 
 // NotificationIMTarget selects a specific Channel and Session for IM reminder delivery.
@@ -81,98 +86,100 @@ func (t *NotificationIMTarget) Equal(other *NotificationIMTarget) bool {
 	return t.ChannelID == other.ChannelID && t.SessionID == other.SessionID
 }
 
-// NotificationRoute configures delivery channel toggles for a single notification category.
-type NotificationRoute struct {
-	Enabled bool `json:"enabled"`
-	Desktop bool `json:"desktop"`
-	IM      bool `json:"im"`
-	Webhook bool `json:"webhook"`
+// NotificationSourceFilter selects which notification producer categories a consumer receives.
+type NotificationSourceFilter struct {
+	Ops       bool `json:"ops"`
+	Attention bool `json:"attention"`
+	Custom    bool `json:"custom"`
 }
 
-// NotificationRoutes groups per-source routing preferences.
-type NotificationRoutes struct {
-	Ops       NotificationRoute `json:"ops"`
-	Attention NotificationRoute `json:"attention"`
-	Custom    NotificationRoute `json:"custom"`
+// Allows reports whether the source filter accepts the given notification category.
+func (f NotificationSourceFilter) Allows(category string) bool {
+	switch category {
+	case NotificationCategoryOps:
+		return f.Ops
+	case NotificationCategoryAttention:
+		return f.Attention
+	case NotificationCategoryCustom:
+		return f.Custom
+	default:
+		return false
+	}
+}
+
+// DesktopNotificationConfig configures the native desktop app notification consumer.
+type DesktopNotificationConfig struct {
+	Enabled bool                     `json:"enabled"`
+	Silent  bool                     `json:"silent"`
+	Sources NotificationSourceFilter `json:"sources"`
+}
+
+// IMNotificationConfig configures the IM chat notification consumer.
+type IMNotificationConfig struct {
+	Enabled  bool                     `json:"enabled"`
+	Primary  *NotificationIMTarget    `json:"primary,omitempty"`
+	Fallback *NotificationIMTarget    `json:"fallback,omitempty"`
+	Sources  NotificationSourceFilter `json:"sources"`
 }
 
 // NotificationConfig is the persisted settings["notifications.config"] payload.
 type NotificationConfig struct {
-	DesktopEnabled bool                  `json:"desktopEnabled"`
-	DesktopSilent  bool                  `json:"desktopSilent"`
-	IMEnabled      bool                  `json:"imEnabled"`
-	IMPrimary      *NotificationIMTarget `json:"imPrimary,omitempty"`
-	IMFallback     *NotificationIMTarget `json:"imFallback,omitempty"`
-	WebhookEnabled bool                  `json:"webhookEnabled"`
-	Routes         NotificationRoutes    `json:"routes"`
+	Desktop DesktopNotificationConfig `json:"desktop"`
+	IM      IMNotificationConfig      `json:"im"`
 }
 
-// DefaultNotificationConfig returns the safe out-of-box notification defaults:
-// desktop on (with sound), IM strictly off, webhook on; ops & custom on all channels, attention desktop-only.
+// DefaultNotificationConfig returns the safe out-of-box consumer defaults:
+// desktop on (all 3 sources, with sound) and IM strictly off (ops & custom selected when turned on).
 func DefaultNotificationConfig() NotificationConfig {
 	return NotificationConfig{
-		DesktopEnabled: true,
-		DesktopSilent:  false,
-		IMEnabled:      false,
-		WebhookEnabled: true,
-		Routes: NotificationRoutes{
-			Ops:       NotificationRoute{Enabled: true, Desktop: true, IM: true, Webhook: true},
-			Attention: NotificationRoute{Enabled: true, Desktop: true, IM: false, Webhook: false},
-			Custom:    NotificationRoute{Enabled: true, Desktop: true, IM: true, Webhook: true},
+		Desktop: DesktopNotificationConfig{
+			Enabled: true,
+			Silent:  false,
+			Sources: NotificationSourceFilter{Ops: true, Attention: true, Custom: true},
 		},
-	}
-}
-
-// RouteFor returns the configured route for a notification category.
-func (c NotificationConfig) RouteFor(category string) NotificationRoute {
-	switch category {
-	case NotificationCategoryOps:
-		return c.Routes.Ops
-	case NotificationCategoryAttention:
-		return c.Routes.Attention
-	case NotificationCategoryCustom:
-		return c.Routes.Custom
-	default:
-		return NotificationRoute{}
+		IM: IMNotificationConfig{
+			Enabled: false,
+			Sources: NotificationSourceFilter{Ops: true, Attention: false, Custom: true},
+		},
 	}
 }
 
 // Validate checks NotificationConfig invariants and normalizes empty target pointers.
 func (c *NotificationConfig) Validate() error {
-	if c.IMPrimary != nil {
-		c.IMPrimary.ChannelID = base.ChannelID(strings.TrimSpace(string(c.IMPrimary.ChannelID)))
-		c.IMPrimary.SessionID = strings.TrimSpace(c.IMPrimary.SessionID)
-		if c.IMPrimary.ChannelID == "" && c.IMPrimary.SessionID == "" {
-			c.IMPrimary = nil
+	if c.IM.Primary != nil {
+		c.IM.Primary.ChannelID = base.ChannelID(strings.TrimSpace(string(c.IM.Primary.ChannelID)))
+		c.IM.Primary.SessionID = strings.TrimSpace(c.IM.Primary.SessionID)
+		if c.IM.Primary.ChannelID == "" && c.IM.Primary.SessionID == "" {
+			c.IM.Primary = nil
 		}
 	}
-	if c.IMFallback != nil {
-		c.IMFallback.ChannelID = base.ChannelID(strings.TrimSpace(string(c.IMFallback.ChannelID)))
-		c.IMFallback.SessionID = strings.TrimSpace(c.IMFallback.SessionID)
-		if c.IMFallback.ChannelID == "" && c.IMFallback.SessionID == "" {
-			c.IMFallback = nil
+	if c.IM.Fallback != nil {
+		c.IM.Fallback.ChannelID = base.ChannelID(strings.TrimSpace(string(c.IM.Fallback.ChannelID)))
+		c.IM.Fallback.SessionID = strings.TrimSpace(c.IM.Fallback.SessionID)
+		if c.IM.Fallback.ChannelID == "" && c.IM.Fallback.SessionID == "" {
+			c.IM.Fallback = nil
 		}
 	}
-	if c.IMPrimary != nil {
-		if err := c.IMPrimary.ChannelID.Validate(); err != nil {
+	if c.IM.Primary != nil {
+		if err := c.IM.Primary.ChannelID.Validate(); err != nil {
 			return errors.ErrInvalidArgument.New("Primary IM target requires a valid channelID.")
 		}
-		if !base.ValidKey(c.IMPrimary.SessionID) {
+		if !base.ValidKey(c.IM.Primary.SessionID) {
 			return errors.ErrInvalidArgument.New("Primary IM target requires a valid sessionID.")
 		}
 	}
-	if c.IMFallback != nil {
-		if err := c.IMFallback.ChannelID.Validate(); err != nil {
+	if c.IM.Fallback != nil {
+		if err := c.IM.Fallback.ChannelID.Validate(); err != nil {
 			return errors.ErrInvalidArgument.New("Fallback IM target requires a valid channelID.")
 		}
-		if !base.ValidKey(c.IMFallback.SessionID) {
+		if !base.ValidKey(c.IM.Fallback.SessionID) {
 			return errors.ErrInvalidArgument.New("Fallback IM target requires a valid sessionID.")
 		}
 	}
-	if c.IMEnabled && c.IMPrimary == nil {
+	if c.IM.Enabled && c.IM.Primary == nil {
 		return errors.ErrInvalidArgument.New("Primary IM target is required when IM alerts are enabled.")
 	}
-	if c.IMPrimary != nil && c.IMFallback != nil && c.IMPrimary.Equal(c.IMFallback) {
+	if c.IM.Primary != nil && c.IM.Fallback != nil && c.IM.Primary.Equal(c.IM.Fallback) {
 		return errors.ErrInvalidArgument.New("Fallback IM target cannot be the same as the primary IM target.")
 	}
 	return nil
@@ -189,7 +196,7 @@ type NotificationIMTargetInfo struct {
 	SessionType string         `json:"sessionType,omitempty"`
 }
 
-// NotificationConfigView is returned by GET /api/v1/notifications/config.
+// NotificationConfigView is returned by GET and PUT /api/v1/notifications/config.
 type NotificationConfigView struct {
 	Config           NotificationConfig        `json:"config"`
 	DesktopSupported bool                      `json:"desktopSupported"`
@@ -197,61 +204,121 @@ type NotificationConfigView struct {
 	IMFallbackInfo   *NotificationIMTargetInfo `json:"imFallbackInfo,omitempty"`
 }
 
-// NotificationState persists currently active operational health faults.
-// Rows are deleted upon recovery or manual dismissal so the table stays bounded to active faults only.
+// NotificationState persists currently active operational alerts grouped by fault domain.
+// Rows are deleted upon auto-recovery or manual clear so the table stays bounded to active faults only.
 type NotificationState struct {
 	DedupKey         string     `json:"dedupKey" gorm:"column:dedup_key;type:text;primaryKey"`
+	FaultDomain      string     `json:"faultDomain" gorm:"column:fault_domain;type:text;not null;default:''"`
 	Kind             string     `json:"kind" gorm:"column:kind;type:text;not null"`
 	SourceID         string     `json:"sourceID" gorm:"column:source_id;type:text;not null;default:''"`
+	SourceName       string     `json:"sourceName" gorm:"column:source_name;type:text;not null;default:''"`
 	Title            string     `json:"title" gorm:"column:title;type:text;not null;default:''"`
 	Summary          string     `json:"summary" gorm:"column:summary;type:text;not null;default:''"`
 	Link             string     `json:"link" gorm:"column:link;type:text;not null;default:''"`
+	OccurrenceCount  int        `json:"occurrenceCount" gorm:"column:occurrence_count;type:bigint;not null;default:1"`
+	SuppressedCount  int        `json:"suppressedCount" gorm:"column:suppressed_count;type:bigint;not null;default:0"`
 	FirstTriggeredAt time.Time  `json:"firstTriggeredAt" gorm:"column:first_triggered_at;type:time;not null"`
+	LastOccurredAt   time.Time  `json:"lastOccurredAt" gorm:"column:last_occurred_at;type:time;not null"`
 	LastNotifiedAt   *time.Time `json:"lastNotifiedAt,omitempty" gorm:"column:last_notified_at;type:time"`
-	MutedUntil       *time.Time `json:"mutedUntil,omitempty" gorm:"column:muted_until;type:time"`
+	AcknowledgedAt   *time.Time `json:"acknowledgedAt,omitempty" gorm:"column:acknowledged_at;type:time"`
 	UpdatedAt        time.Time  `json:"updatedAt" gorm:"column:updated_at;type:time;not null"`
 }
 
-// TableName fixes the physical table name for active operational fault states.
+// TableName fixes the physical table name for active operational alerts.
 func (NotificationState) TableName() string { return "notification_states" }
 
-// NotificationDelivery records bounded recent delivery receipts (newest 200 rows retained).
+// NotificationAlert enriches a persisted NotificationState with resolved UI metadata such as channelType.
+type NotificationAlert struct {
+	DedupKey         string     `json:"dedupKey"`
+	FaultDomain      string     `json:"faultDomain"`
+	Kind             string     `json:"kind"`
+	SourceID         string     `json:"sourceID"`
+	SourceName       string     `json:"sourceName"`
+	ChannelType      string     `json:"channelType,omitempty"`
+	Title            string     `json:"title"`
+	Summary          string     `json:"summary"`
+	Link             string     `json:"link"`
+	OccurrenceCount  int        `json:"occurrenceCount"`
+	SuppressedCount  int        `json:"suppressedCount"`
+	FirstTriggeredAt time.Time  `json:"firstTriggeredAt"`
+	LastOccurredAt   time.Time  `json:"lastOccurredAt"`
+	LastNotifiedAt   *time.Time `json:"lastNotifiedAt,omitempty"`
+	AcknowledgedAt   *time.Time `json:"acknowledgedAt,omitempty"`
+	UpdatedAt        time.Time  `json:"updatedAt"`
+}
+
+// NotificationAlertFromState converts a persisted NotificationState into a NotificationAlert.
+func NotificationAlertFromState(st NotificationState, channelType string) NotificationAlert {
+	return NotificationAlert{
+		DedupKey:         st.DedupKey,
+		FaultDomain:      st.FaultDomain,
+		Kind:             st.Kind,
+		SourceID:         st.SourceID,
+		SourceName:       st.SourceName,
+		ChannelType:      channelType,
+		Title:            st.Title,
+		Summary:          st.Summary,
+		Link:             st.Link,
+		OccurrenceCount:  st.OccurrenceCount,
+		SuppressedCount:  st.SuppressedCount,
+		FirstTriggeredAt: st.FirstTriggeredAt,
+		LastOccurredAt:   st.LastOccurredAt,
+		LastNotifiedAt:   st.LastNotifiedAt,
+		AcknowledgedAt:   st.AcknowledgedAt,
+		UpdatedAt:        st.UpdatedAt,
+	}
+}
+
+// NotificationAlertsSnapshot is returned by GET /api/v1/notifications/alerts and published on system.notification_health.
+type NotificationAlertsSnapshot struct {
+	ActiveCount         int                 `json:"activeCount"`
+	UnacknowledgedCount int                 `json:"unacknowledgedCount"`
+	Items               []NotificationAlert `json:"items"`
+}
+
+// NotificationDelivery records bounded recent delivery receipts for built-in Desktop and IM consumers (newest 200 rows).
 type NotificationDelivery struct {
-	ID          base.NotificationDeliveryID `json:"id" gorm:"column:id;type:text;primaryKey"`
-	DedupKey    string                      `json:"dedupKey" gorm:"column:dedup_key;type:text;not null;default:''"`
-	Category    string                      `json:"category" gorm:"column:category;type:text;not null"`
-	Kind        string                      `json:"kind" gorm:"column:kind;type:text;not null"`
-	ChannelKind string                      `json:"channelKind" gorm:"column:channel_kind;type:text;not null"`
-	Status      string                      `json:"status" gorm:"column:status;type:text;not null"`
-	OutboxID    string                      `json:"outboxID,omitempty" gorm:"column:outbox_id;type:text;not null;default:''"`
-	Title       string                      `json:"title" gorm:"column:title;type:text;not null;default:''"`
-	Summary     string                      `json:"summary" gorm:"column:summary;type:text;not null;default:''"`
-	Link        string                      `json:"link" gorm:"column:link;type:text;not null;default:''"`
-	Error       string                      `json:"error,omitempty" gorm:"column:error;type:text;not null;default:''"`
-	CreatedAt   time.Time                   `json:"createdAt" gorm:"column:created_at;type:time;not null"`
+	ID             base.NotificationDeliveryID `json:"id" gorm:"column:id;type:text;primaryKey"`
+	DedupKey       string                      `json:"dedupKey" gorm:"column:dedup_key;type:text;not null;default:''"`
+	Category       string                      `json:"category" gorm:"column:category;type:text;not null"`
+	Kind           string                      `json:"kind" gorm:"column:kind;type:text;not null"`
+	FaultDomain    string                      `json:"faultDomain" gorm:"column:fault_domain;type:text;not null;default:''"`
+	SourceName     string                      `json:"sourceName" gorm:"column:source_name;type:text;not null;default:''"`
+	AlertEventType string                      `json:"alertEventType,omitempty" gorm:"column:alert_event_type;type:text;not null;default:''"`
+	ItemCount      int                         `json:"itemCount" gorm:"column:item_count;type:bigint;not null;default:0"`
+	ChannelKind    string                      `json:"channelKind" gorm:"column:channel_kind;type:text;not null"`
+	Status         string                      `json:"status" gorm:"column:status;type:text;not null"`
+	OutboxID       string                      `json:"outboxID,omitempty" gorm:"column:outbox_id;type:text;not null;default:''"`
+	Title          string                      `json:"title" gorm:"column:title;type:text;not null;default:''"`
+	Summary        string                      `json:"summary" gorm:"column:summary;type:text;not null;default:''"`
+	Link           string                      `json:"link" gorm:"column:link;type:text;not null;default:''"`
+	Error          string                      `json:"error,omitempty" gorm:"column:error;type:text;not null;default:''"`
+	CreatedAt      time.Time                   `json:"createdAt" gorm:"column:created_at;type:time;not null"`
 }
 
 // TableName fixes the physical table name for notification delivery receipts.
 func (NotificationDelivery) TableName() string { return "notification_deliveries" }
 
-// NotificationEventPayload is the sanitized payload published on system.notification and system.notification_desktop.
+// NotificationEventPayload is the sanitized payload published on system.alert,
+// system.attention_reminder, system.custom_notification, and system.notification_desktop.
 type NotificationEventPayload struct {
-	ID       string `json:"id,omitempty"`
-	DedupKey string `json:"dedupKey,omitempty"`
-	Category string `json:"category"`
-	Kind     string `json:"kind"`
-	Severity string `json:"severity,omitempty"`
-	Title    string `json:"title"`
-	Summary  string `json:"summary"`
-	Link     string `json:"link,omitempty"`
-	Silent   bool   `json:"silent,omitempty"`
-	Recovery bool   `json:"recovery,omitempty"`
-}
-
-// NotificationHealthSnapshot is returned by GET /api/v1/notifications/health and published on system.notification_health.
-type NotificationHealthSnapshot struct {
-	ActiveCount int                 `json:"activeCount"`
-	Items       []NotificationState `json:"items"`
+	ID              string `json:"id,omitempty"`
+	DedupKey        string `json:"dedupKey,omitempty"`
+	Category        string `json:"category"`
+	Kind            string `json:"kind"`
+	AlertEventType  string `json:"alertEventType,omitempty"`
+	FaultDomain     string `json:"faultDomain,omitempty"`
+	SourceID        string `json:"sourceID,omitempty"`
+	SourceName      string `json:"sourceName,omitempty"`
+	OccurrenceCount int    `json:"occurrenceCount,omitempty"`
+	SuppressedCount int    `json:"suppressedCount,omitempty"`
+	ItemCount       int    `json:"itemCount,omitempty"`
+	Severity        string `json:"severity,omitempty"`
+	Title           string `json:"title"`
+	Summary         string `json:"summary"`
+	Link            string `json:"link,omitempty"`
+	Silent          bool   `json:"silent,omitempty"`
+	Recovery        bool   `json:"recovery,omitempty"`
 }
 
 // NotificationDeliveriesPage is returned by GET /api/v1/notifications/deliveries.

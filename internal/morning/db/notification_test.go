@@ -23,16 +23,21 @@ func TestNotificationStateCRUD(t *testing.T) {
 
 		st := model.NotificationState{
 			DedupKey:         "ops:channel_offline:ch_abc123",
+			FaultDomain:      "channel:ch_abc123",
 			Kind:             model.NotificationKindChannelOffline,
 			SourceID:         "ch_abc123",
-			Title:            "Channel offline",
+			SourceName:       "acme_support_bot",
+			Title:            "acme_support_bot is offline",
 			Summary:          "Offline for 5m",
 			Link:             "/channels/ch_abc123/info",
+			OccurrenceCount:  1,
+			SuppressedCount:  0,
 			FirstTriggeredAt: t0,
+			LastOccurredAt:   t0,
 			UpdatedAt:        t0,
 		}
 		got, created, err := store.CreateNotificationStateIfAbsent(ctx, st)
-		if err != nil || !created || got.DedupKey != st.DedupKey {
+		if err != nil || !created || got.DedupKey != st.DedupKey || got.FaultDomain != "channel:ch_abc123" {
 			t.Fatalf("CreateNotificationStateIfAbsent = (%+v, %v, %v), want created", got, created, err)
 		}
 
@@ -47,17 +52,26 @@ func TestNotificationStateCRUD(t *testing.T) {
 			t.Fatalf("first_triggered_at = %v, want preserved %v", got2.FirstTriggeredAt, t0)
 		}
 
-		muteUntil := t0.Add(24 * time.Hour)
-		muted, err := store.UpdateNotificationStateMute(ctx, st.DedupKey, &muteUntil, t0.Add(time.Minute))
-		if err != nil || muted.MutedUntil == nil || !muted.MutedUntil.Equal(muteUntil) {
-			t.Fatalf("mute = (%+v, %v), want muted_until=%v", muted, err, muteUntil)
+		sup, found, err := store.IncrementNotificationStateSuppressed(ctx, st.DedupKey, 2, t0.Add(30*time.Second))
+		if err != nil || !found || sup.SuppressedCount != 2 {
+			t.Fatalf("IncrementNotificationStateSuppressed = (%+v, %v, %v), want suppressed=2", sup, found, err)
 		}
-		unmuted, err := store.UpdateNotificationStateMute(ctx, st.DedupKey, nil, t0.Add(2*time.Minute))
-		if err != nil || unmuted.MutedUntil != nil {
-			t.Fatalf("unmute = (%+v, %v), want nil muted_until", unmuted, err)
+
+		ackAt := t0.Add(time.Minute)
+		acked, err := store.UpdateNotificationStateAck(ctx, st.DedupKey, &ackAt, ackAt)
+		if err != nil || acked.AcknowledgedAt == nil || !acked.AcknowledgedAt.Equal(ackAt) {
+			t.Fatalf("ack = (%+v, %v), want acknowledged_at=%v", acked, err, ackAt)
 		}
-		if _, err := store.UpdateNotificationStateMute(ctx, "ops:missing", nil, t0); !errors.Is(err, errors.ErrNotFound) {
-			t.Fatalf("mute missing err = %v, want ErrNotFound", err)
+		unacked, err := store.UpdateNotificationStateAck(ctx, st.DedupKey, nil, t0.Add(2*time.Minute))
+		if err != nil || unacked.AcknowledgedAt != nil {
+			t.Fatalf("unack = (%+v, %v), want nil acknowledged_at", unacked, err)
+		}
+		if _, err := store.UpdateNotificationStateAck(ctx, "ops:missing", nil, t0); !errors.Is(err, errors.ErrNotFound) {
+			t.Fatalf("ack missing err = %v, want ErrNotFound", err)
+		}
+
+		if n, err := store.AckAllNotificationStates(ctx, t0.Add(3*time.Minute)); err != nil || n != 1 {
+			t.Fatalf("AckAllNotificationStates = (%d, %v), want 1", n, err)
 		}
 
 		notifiedAt := t0.Add(6 * time.Hour)
@@ -89,14 +103,18 @@ func TestNotificationDeliveriesBoundedAndPaginated(t *testing.T) {
 		var createdIDs []base.NotificationDeliveryID
 		for i := range 205 {
 			row, err := store.CreateNotificationDelivery(ctx, model.NotificationDelivery{
-				DedupKey:    fmt.Sprintf("custom:test:%d", i),
-				Category:    model.NotificationCategoryCustom,
-				Kind:        model.NotificationKindCustom,
-				ChannelKind: model.NotificationChannelDesktop,
-				Status:      model.NotificationStatusDispatched,
-				Title:       fmt.Sprintf("Notice %d", i),
-				Summary:     "summary",
-				CreatedAt:   t0.Add(time.Duration(i) * time.Second),
+				DedupKey:       fmt.Sprintf("custom:test:%d", i),
+				Category:       model.NotificationCategoryCustom,
+				Kind:           model.NotificationKindCustom,
+				FaultDomain:    "",
+				SourceName:     "sla-plugin",
+				AlertEventType: "",
+				ItemCount:      1,
+				ChannelKind:    model.NotificationChannelDesktop,
+				Status:         model.NotificationStatusDispatched,
+				Title:          fmt.Sprintf("Notice %d", i),
+				Summary:        "summary",
+				CreatedAt:      t0.Add(time.Duration(i) * time.Second),
 			})
 			if err != nil {
 				t.Fatalf("CreateNotificationDelivery %d: %v", i, err)
@@ -129,14 +147,17 @@ func TestNotificationDeliveriesBoundedAndPaginated(t *testing.T) {
 
 		obID := string(base.NewOutboxID())
 		pendingRow, err := store.CreateNotificationDelivery(ctx, model.NotificationDelivery{
-			DedupKey:    "ops:outbox_failed",
-			Category:    model.NotificationCategoryOps,
-			Kind:        model.NotificationKindOutboxFailed,
-			ChannelKind: model.NotificationChannelIM,
-			Status:      model.NotificationStatusPending,
-			OutboxID:    obID,
-			Title:       "Outbox failed",
-			CreatedAt:   t0.Add(time.Hour),
+			DedupKey:       "ops:outbox_failed:global",
+			Category:       model.NotificationCategoryOps,
+			Kind:           model.NotificationKindOutboxFailed,
+			FaultDomain:    "outbox:global",
+			AlertEventType: model.NotificationAlertEventTriggered,
+			ItemCount:      3,
+			ChannelKind:    model.NotificationChannelIM,
+			Status:         model.NotificationStatusPending,
+			OutboxID:       obID,
+			Title:          "Outbox failed",
+			CreatedAt:      t0.Add(time.Hour),
 		})
 		if err != nil {
 			t.Fatalf("CreateNotificationDelivery pending: %v", err)
@@ -194,7 +215,7 @@ func TestNotificationDeliveriesConcurrentPruneBounds(t *testing.T) {
 					DedupKey:    fmt.Sprintf("custom:concurrent:%d", idx),
 					Category:    model.NotificationCategoryCustom,
 					Kind:        model.NotificationKindCustom,
-					ChannelKind: model.NotificationChannelWebhook,
+					ChannelKind: model.NotificationChannelIM,
 					Status:      model.NotificationStatusDispatched,
 					Title:       fmt.Sprintf("Concurrent %d", idx),
 					CreatedAt:   t0.Add(time.Hour + time.Duration(idx)*time.Millisecond),

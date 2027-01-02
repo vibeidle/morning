@@ -19,14 +19,34 @@ import (
 )
 
 type dispatchItem struct {
-	DedupKey string
-	Category string
-	Kind     string
-	Severity string
-	Title    string
-	Summary  string
-	Link     string
-	Recovery bool
+	DedupKey        string
+	Category        string
+	Kind            string
+	AlertEventType  string
+	FaultDomain     string
+	SourceID        string
+	SourceName      string
+	OccurrenceCount int
+	SuppressedCount int
+	ItemCount       int
+	Severity        string
+	Title           string
+	Summary         string
+	Link            string
+	Recovery        bool
+}
+
+func producerEventType(category string) string {
+	switch category {
+	case model.NotificationCategoryOps:
+		return event.SystemAlert
+	case model.NotificationCategoryAttention:
+		return event.SystemAttentionReminder
+	case model.NotificationCategoryCustom:
+		return event.SystemCustomNotification
+	default:
+		return ""
+	}
 }
 
 func (s *Service) dispatch(ctx context.Context, item dispatchItem) (int, error) {
@@ -34,31 +54,46 @@ func (s *Service) dispatch(ctx context.Context, item dispatchItem) (int, error) 
 	if err != nil {
 		return 0, err
 	}
-	route := cfg.RouteFor(item.Category)
-	if !route.Enabled {
-		return 0, nil
-	}
 	item.Title = model.SanitizeNotificationText(item.Title, model.NotificationMaxTitleRunes)
 	item.Summary = model.SanitizeNotificationText(item.Summary, model.NotificationMaxSummaryRunes)
+	item.SourceName = model.SanitizeNotificationText(item.SourceName, model.NotificationMaxTitleRunes)
 	if validLink, err := model.ValidateNotificationLink(item.Link); err == nil {
 		item.Link = validLink
 	} else {
 		item.Link = ""
 	}
 
+	if busType := producerEventType(item.Category); busType != "" {
+		payload := model.NotificationEventPayload{
+			DedupKey:        item.DedupKey,
+			Category:        item.Category,
+			Kind:            item.Kind,
+			AlertEventType:  item.AlertEventType,
+			FaultDomain:     item.FaultDomain,
+			SourceID:        item.SourceID,
+			SourceName:      item.SourceName,
+			OccurrenceCount: item.OccurrenceCount,
+			SuppressedCount: item.SuppressedCount,
+			ItemCount:       item.ItemCount,
+			Severity:        item.Severity,
+			Title:           item.Title,
+			Summary:         item.Summary,
+			Link:            item.Link,
+			Recovery:        item.Recovery,
+		}
+		if err := s.publishEvent(ctx, busType, payload); err != nil {
+			xlog.WithError(zerolog.Ctx(ctx).Warn().Str("eventType", busType), err).Msg("Failed to publish notification domain event")
+		}
+	}
+
 	dispatched := 0
-	if cfg.DesktopEnabled && route.Desktop {
+	if cfg.Desktop.Enabled && cfg.Desktop.Sources.Allows(item.Category) {
 		if row, err := s.deliverDesktop(ctx, cfg, item); err == nil && isDeliveryDispatched(row.Status) {
 			dispatched++
 		}
 	}
-	if cfg.IMEnabled && route.IM {
+	if cfg.IM.Enabled && cfg.IM.Sources.Allows(item.Category) {
 		if row, err := s.deliverIM(ctx, cfg, item); err == nil && isDeliveryDispatched(row.Status) {
-			dispatched++
-		}
-	}
-	if cfg.WebhookEnabled && route.Webhook {
-		if row, err := s.deliverWebhook(ctx, item); err == nil && isDeliveryDispatched(row.Status) {
 			dispatched++
 		}
 	}
@@ -77,16 +112,23 @@ func isDeliveryDispatched(status string) bool {
 func (s *Service) deliverDesktop(ctx context.Context, cfg model.NotificationConfig, item dispatchItem) (model.NotificationDelivery, error) {
 	id := base.NewNotificationDeliveryID()
 	payload := model.NotificationEventPayload{
-		ID:       string(id),
-		DedupKey: item.DedupKey,
-		Category: item.Category,
-		Kind:     item.Kind,
-		Severity: item.Severity,
-		Title:    item.Title,
-		Summary:  item.Summary,
-		Link:     item.Link,
-		Silent:   cfg.DesktopSilent,
-		Recovery: item.Recovery,
+		ID:              string(id),
+		DedupKey:        item.DedupKey,
+		Category:        item.Category,
+		Kind:            item.Kind,
+		AlertEventType:  item.AlertEventType,
+		FaultDomain:     item.FaultDomain,
+		SourceID:        item.SourceID,
+		SourceName:      item.SourceName,
+		OccurrenceCount: item.OccurrenceCount,
+		SuppressedCount: item.SuppressedCount,
+		ItemCount:       item.ItemCount,
+		Severity:        item.Severity,
+		Title:           item.Title,
+		Summary:         item.Summary,
+		Link:            item.Link,
+		Silent:          cfg.Desktop.Silent,
+		Recovery:        item.Recovery,
 	}
 	status := model.NotificationStatusDispatched
 	errMsg := ""
@@ -95,51 +137,21 @@ func (s *Service) deliverDesktop(ctx context.Context, cfg model.NotificationConf
 		errMsg = model.SanitizeNotificationText(errors.Describe(err).Message, model.NotificationMaxErrorRunes)
 	}
 	return s.recordDelivery(ctx, model.NotificationDelivery{
-		ID:          id,
-		DedupKey:    item.DedupKey,
-		Category:    item.Category,
-		Kind:        item.Kind,
-		ChannelKind: model.NotificationChannelDesktop,
-		Status:      status,
-		Title:       item.Title,
-		Summary:     item.Summary,
-		Link:        item.Link,
-		Error:       errMsg,
-		CreatedAt:   s.now(),
-	})
-}
-
-func (s *Service) deliverWebhook(ctx context.Context, item dispatchItem) (model.NotificationDelivery, error) {
-	id := base.NewNotificationDeliveryID()
-	payload := model.NotificationEventPayload{
-		ID:       string(id),
-		DedupKey: item.DedupKey,
-		Category: item.Category,
-		Kind:     item.Kind,
-		Severity: item.Severity,
-		Title:    item.Title,
-		Summary:  item.Summary,
-		Link:     item.Link,
-		Recovery: item.Recovery,
-	}
-	status := model.NotificationStatusDispatched
-	errMsg := ""
-	if err := s.publishEvent(ctx, event.SystemNotification, payload); err != nil {
-		status = model.NotificationStatusFailed
-		errMsg = model.SanitizeNotificationText(errors.Describe(err).Message, model.NotificationMaxErrorRunes)
-	}
-	return s.recordDelivery(ctx, model.NotificationDelivery{
-		ID:          id,
-		DedupKey:    item.DedupKey,
-		Category:    item.Category,
-		Kind:        item.Kind,
-		ChannelKind: model.NotificationChannelWebhook,
-		Status:      status,
-		Title:       item.Title,
-		Summary:     item.Summary,
-		Link:        item.Link,
-		Error:       errMsg,
-		CreatedAt:   s.now(),
+		ID:             id,
+		DedupKey:       item.DedupKey,
+		Category:       item.Category,
+		Kind:           item.Kind,
+		FaultDomain:    item.FaultDomain,
+		SourceName:     item.SourceName,
+		AlertEventType: item.AlertEventType,
+		ItemCount:      item.ItemCount,
+		ChannelKind:    model.NotificationChannelDesktop,
+		Status:         status,
+		Title:          item.Title,
+		Summary:        item.Summary,
+		Link:           item.Link,
+		Error:          errMsg,
+		CreatedAt:      s.now(),
 	})
 }
 
@@ -148,17 +160,21 @@ func (s *Service) deliverIM(ctx context.Context, cfg model.NotificationConfig, i
 	target := s.pickOnlineIMTarget(cfg)
 	if target == nil {
 		return s.recordDelivery(ctx, model.NotificationDelivery{
-			ID:          id,
-			DedupKey:    item.DedupKey,
-			Category:    item.Category,
-			Kind:        item.Kind,
-			ChannelKind: model.NotificationChannelIM,
-			Status:      model.NotificationStatusSkipped,
-			Title:       item.Title,
-			Summary:     item.Summary,
-			Link:        item.Link,
-			Error:       model.NotificationErrorIMTargetOffline,
-			CreatedAt:   s.now(),
+			ID:             id,
+			DedupKey:       item.DedupKey,
+			Category:       item.Category,
+			Kind:           item.Kind,
+			FaultDomain:    item.FaultDomain,
+			SourceName:     item.SourceName,
+			AlertEventType: item.AlertEventType,
+			ItemCount:      item.ItemCount,
+			ChannelKind:    model.NotificationChannelIM,
+			Status:         model.NotificationStatusSkipped,
+			Title:          item.Title,
+			Summary:        item.Summary,
+			Link:           item.Link,
+			Error:          model.NotificationErrorIMTargetOffline,
+			CreatedAt:      s.now(),
 		})
 	}
 	s.mu.Lock()
@@ -166,17 +182,21 @@ func (s *Service) deliverIM(ctx context.Context, cfg model.NotificationConfig, i
 	s.mu.Unlock()
 	if obSvc == nil {
 		return s.recordDelivery(ctx, model.NotificationDelivery{
-			ID:          id,
-			DedupKey:    item.DedupKey,
-			Category:    item.Category,
-			Kind:        item.Kind,
-			ChannelKind: model.NotificationChannelIM,
-			Status:      model.NotificationStatusFailed,
-			Title:       item.Title,
-			Summary:     item.Summary,
-			Link:        item.Link,
-			Error:       "outbox_unavailable",
-			CreatedAt:   s.now(),
+			ID:             id,
+			DedupKey:       item.DedupKey,
+			Category:       item.Category,
+			Kind:           item.Kind,
+			FaultDomain:    item.FaultDomain,
+			SourceName:     item.SourceName,
+			AlertEventType: item.AlertEventType,
+			ItemCount:      item.ItemCount,
+			ChannelKind:    model.NotificationChannelIM,
+			Status:         model.NotificationStatusFailed,
+			Title:          item.Title,
+			Summary:        item.Summary,
+			Link:           item.Link,
+			Error:          "outbox_unavailable",
+			CreatedAt:      s.now(),
 		})
 	}
 
@@ -208,32 +228,40 @@ func (s *Service) deliverIM(ctx context.Context, cfg model.NotificationConfig, i
 	task, err := obSvc.CreateTask(ctx, draft)
 	if err != nil {
 		return s.recordDelivery(ctx, model.NotificationDelivery{
-			ID:          id,
-			DedupKey:    item.DedupKey,
-			Category:    item.Category,
-			Kind:        item.Kind,
-			ChannelKind: model.NotificationChannelIM,
-			Status:      model.NotificationStatusFailed,
-			Title:       item.Title,
-			Summary:     item.Summary,
-			Link:        item.Link,
-			Error:       model.SanitizeNotificationText(errors.Describe(err).Message, model.NotificationMaxErrorRunes),
-			CreatedAt:   s.now(),
+			ID:             id,
+			DedupKey:       item.DedupKey,
+			Category:       item.Category,
+			Kind:           item.Kind,
+			FaultDomain:    item.FaultDomain,
+			SourceName:     item.SourceName,
+			AlertEventType: item.AlertEventType,
+			ItemCount:      item.ItemCount,
+			ChannelKind:    model.NotificationChannelIM,
+			Status:         model.NotificationStatusFailed,
+			Title:          item.Title,
+			Summary:        item.Summary,
+			Link:           item.Link,
+			Error:          model.SanitizeNotificationText(errors.Describe(err).Message, model.NotificationMaxErrorRunes),
+			CreatedAt:      s.now(),
 		})
 	}
 
 	row, recErr := s.recordDelivery(ctx, model.NotificationDelivery{
-		ID:          id,
-		DedupKey:    item.DedupKey,
-		Category:    item.Category,
-		Kind:        item.Kind,
-		ChannelKind: model.NotificationChannelIM,
-		Status:      model.NotificationStatusPending,
-		OutboxID:    task.ID,
-		Title:       item.Title,
-		Summary:     item.Summary,
-		Link:        item.Link,
-		CreatedAt:   s.now(),
+		ID:             id,
+		DedupKey:       item.DedupKey,
+		Category:       item.Category,
+		Kind:           item.Kind,
+		FaultDomain:    item.FaultDomain,
+		SourceName:     item.SourceName,
+		AlertEventType: item.AlertEventType,
+		ItemCount:      item.ItemCount,
+		ChannelKind:    model.NotificationChannelIM,
+		Status:         model.NotificationStatusPending,
+		OutboxID:       task.ID,
+		Title:          item.Title,
+		Summary:        item.Summary,
+		Link:           item.Link,
+		CreatedAt:      s.now(),
 	})
 	if recErr != nil {
 		return row, recErr
@@ -255,12 +283,12 @@ func (s *Service) pickOnlineIMTarget(cfg model.NotificationConfig) *model.Notifi
 	if channels == nil {
 		return nil
 	}
-	if cfg.IMPrimary != nil && channels.IsOnline(cfg.IMPrimary.ChannelID) {
-		t := *cfg.IMPrimary
+	if cfg.IM.Primary != nil && channels.IsOnline(cfg.IM.Primary.ChannelID) {
+		t := *cfg.IM.Primary
 		return &t
 	}
-	if cfg.IMFallback != nil && channels.IsOnline(cfg.IMFallback.ChannelID) {
-		t := *cfg.IMFallback
+	if cfg.IM.Fallback != nil && channels.IsOnline(cfg.IM.Fallback.ChannelID) {
+		t := *cfg.IM.Fallback
 		return &t
 	}
 	return nil
@@ -315,9 +343,9 @@ func (s *Service) publishHealth(ctx context.Context) {
 	if s.events == nil || s.store == nil {
 		return
 	}
-	snap, err := s.Health(ctx)
+	snap, err := s.Alerts(ctx)
 	if err != nil {
-		xlog.WithError(zerolog.Ctx(ctx).Warn(), err).Msg("Failed to build notification health snapshot")
+		xlog.WithError(zerolog.Ctx(ctx).Warn(), err).Msg("Failed to build notification alerts snapshot")
 		return
 	}
 	_ = s.publishEvent(ctx, event.SystemNotificationHealth, snap)

@@ -38,6 +38,7 @@ export const NotificationSessionSelect = forwardRef<
     onChange: (next: NotificationIMTargetDTO | undefined) => void;
     allowClear?: boolean;
     disabled?: boolean;
+    placeholder?: string;
     "aria-describedby"?: string;
     "aria-invalid"?: boolean;
     ariaLabel: string;
@@ -50,6 +51,7 @@ export const NotificationSessionSelect = forwardRef<
     onChange,
     allowClear = false,
     disabled = false,
+    placeholder,
     "aria-describedby": ariaDescribedBy,
     "aria-invalid": ariaInvalid,
     ariaLabel,
@@ -293,7 +295,7 @@ export const NotificationSessionSelect = forwardRef<
             </>
           ) : (
             <span className="min-w-0 flex-1 truncate text-muted-foreground">
-              {nt("imSelectPlaceholder")}
+              {placeholder ?? nt("imSelectPlaceholder")}
             </span>
           )}
           {allowClear && selectedOption && !disabled && (
