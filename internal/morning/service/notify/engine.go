@@ -497,7 +497,7 @@ func (s *Service) FlushOutboxWindow(ctx context.Context) {
 			continue
 		}
 
-		updated, found, err := s.store.IncrementNotificationStateOccurrence(
+		_, found, err := s.store.IncrementNotificationStateOccurrence(
 			ctx,
 			key,
 			validCount,
@@ -512,17 +512,24 @@ func (s *Service) FlushOutboxWindow(ctx context.Context) {
 		if err != nil || !found {
 			continue
 		}
-		canRepeat := alertCfg.RepeatReminders && updated.LastNotifiedAt != nil && now.Sub(*updated.LastNotifiedAt) >= backoffRepeatDelay
-		shouldNotify := alertCfg.KindEnabled(model.NotificationKindOutboxFailed) &&
-			updated.AcknowledgedAt == nil &&
-			(updated.LastNotifiedAt == nil || canRepeat)
-		if shouldNotify {
-			eventType := model.NotificationAlertEventReminder
-			if updated.LastNotifiedAt == nil {
-				eventType = model.NotificationAlertEventTriggered
+		s.rulesMu.Lock()
+		latestCfg := s.effectiveAlertConfig(ctx)
+		st, getErr := s.store.NotificationState(ctx, key)
+		if getErr == nil {
+			canRepeat := latestCfg.RepeatReminders && st.LastNotifiedAt != nil && now.Sub(*st.LastNotifiedAt) >= backoffRepeatDelay
+			shouldNotify := latestCfg.KindEnabled(model.NotificationKindOutboxFailed) &&
+				st.AcknowledgedAt == nil &&
+				(st.LastNotifiedAt == nil || canRepeat)
+			if shouldNotify {
+				s.removeFromAlertBurst(key)
+				eventType := model.NotificationAlertEventReminder
+				if st.LastNotifiedAt == nil {
+					eventType = model.NotificationAlertEventTriggered
+				}
+				s.emitSingleAlert(ctx, st, eventType, now)
 			}
-			s.emitSingleAlert(ctx, updated, eventType, now)
 		}
+		s.rulesMu.Unlock()
 		s.publishHealth(ctx)
 	}
 }
@@ -652,26 +659,28 @@ func (s *Service) FlushAlertBurst(ctx context.Context) {
 		return
 	}
 
+	s.rulesMu.Lock()
 	alertCfg := s.effectiveAlertConfig(ctx)
 	active := make([]model.NotificationState, 0, len(keys))
 	for _, k := range keys {
 		st, err := s.store.NotificationState(ctx, k)
-		if err != nil || st.AcknowledgedAt != nil || !alertCfg.KindEnabled(st.Kind) {
+		if err != nil || st.AcknowledgedAt != nil || st.LastNotifiedAt != nil || !alertCfg.KindEnabled(st.Kind) {
 			continue
 		}
 		active = append(active, st)
 	}
 	if len(active) == 0 {
+		s.rulesMu.Unlock()
 		return
 	}
 
 	now := s.now()
 	if len(active) == 1 {
 		s.emitSingleAlert(ctx, active[0], model.NotificationAlertEventTriggered, now)
-		s.publishHealth(ctx)
-		return
+	} else {
+		s.emitDigestAlerts(ctx, active, fmt.Sprintf("%d new system alerts", len(active)), now)
 	}
-	s.emitDigestAlerts(ctx, active, fmt.Sprintf("%d new system alerts", len(active)), now)
+	s.rulesMu.Unlock()
 	s.publishHealth(ctx)
 }
 
@@ -732,8 +741,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	alertCfg := s.effectiveAlertConfig(ctx)
-	due := make([]model.NotificationState, 0)
+	candidates := make([]string, 0, len(states))
 	for _, st := range states {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -745,6 +753,20 @@ func (s *Service) Sweep(ctx context.Context) error {
 			continue
 		}
 		if st.AcknowledgedAt != nil {
+			continue
+		}
+		candidates = append(candidates, st.DedupKey)
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+
+	s.rulesMu.Lock()
+	alertCfg := s.effectiveAlertConfig(ctx)
+	due := make([]model.NotificationState, 0, len(candidates))
+	for _, key := range candidates {
+		st, getErr := s.store.NotificationState(ctx, key)
+		if getErr != nil || st.AcknowledgedAt != nil {
 			continue
 		}
 		if !alertCfg.KindEnabled(st.Kind) {
@@ -761,11 +783,24 @@ func (s *Service) Sweep(ctx context.Context) error {
 			due = append(due, st)
 		}
 	}
+	emitted := false
 	if len(due) == 1 {
-		s.emitSingleAlert(ctx, due[0], model.NotificationAlertEventReminder, now)
-		s.publishHealth(ctx)
+		s.removeFromAlertBurst(due[0].DedupKey)
+		eventType := model.NotificationAlertEventReminder
+		if due[0].LastNotifiedAt == nil {
+			eventType = model.NotificationAlertEventTriggered
+		}
+		s.emitSingleAlert(ctx, due[0], eventType, now)
+		emitted = true
 	} else if len(due) > 1 {
+		for _, st := range due {
+			s.removeFromAlertBurst(st.DedupKey)
+		}
 		s.emitDigestAlerts(ctx, due, fmt.Sprintf("%d system alerts still active", len(due)), now)
+		emitted = true
+	}
+	s.rulesMu.Unlock()
+	if emitted {
 		s.publishHealth(ctx)
 	}
 	return nil
@@ -962,7 +997,9 @@ func (s *Service) resolveOpsState(ctx context.Context, dedupKey string, sendReco
 	if !sendRecovery || (prev.LastNotifiedAt == nil && prev.SuppressedCount <= 0) {
 		return
 	}
+	s.rulesMu.Lock()
 	if !s.effectiveAlertConfig(ctx).KindEnabled(prev.Kind) {
+		s.rulesMu.Unlock()
 		return
 	}
 	summary := "Fault recovered"
@@ -991,6 +1028,7 @@ func (s *Service) resolveOpsState(ctx context.Context, dedupKey string, sendReco
 		Link:            link,
 		Recovery:        true,
 	})
+	s.rulesMu.Unlock()
 }
 
 func recoveryTitle(prev model.NotificationState) string {

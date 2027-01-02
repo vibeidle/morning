@@ -183,10 +183,17 @@ export function actionLabelForAlert(kind?: string): string {
   }
 }
 
-export function clearTipForAlert(kind?: string, automationThreshold = 3): string {
+export function clearTipForAlert(kind?: string, automationThreshold?: number): string {
   switch (kind) {
     case "automation_failures": {
-      const count = Math.max(1, Math.trunc(automationThreshold || 3));
+      if (
+        typeof automationThreshold !== "number" ||
+        !Number.isFinite(automationThreshold) ||
+        automationThreshold < 1
+      ) {
+        return nt("alertClearTipAutomationUnknown");
+      }
+      const count = Math.trunc(automationThreshold);
       return count === 1
         ? nt("alertClearTipAutomationOne")
         : formatMessage(nt("alertClearTipAutomation"), { count });

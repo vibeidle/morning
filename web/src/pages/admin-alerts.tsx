@@ -228,7 +228,11 @@ export default function AdminAlertsPage() {
 
   const saveConditionsMutation = useMutation({
     mutationFn: updateNotificationAlertConfig,
-    onSuccess: (resp) => {
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: notificationKeys.alertConfig() });
+    },
+    onSuccess: async (resp) => {
+      await queryClient.cancelQueries({ queryKey: notificationKeys.alertConfig() });
       queryClient.setQueryData(notificationKeys.alertConfig(), resp);
       setDraft(null);
       setSaveErrorRaw(undefined);
@@ -523,7 +527,7 @@ export default function AdminAlertsPage() {
                                 <Tip
                                   content={clearTipForAlert(
                                     item.kind,
-                                    savedAlertConfig.automationFailures.threshold,
+                                    condReady ? savedAlertConfig.automationFailures.threshold : undefined,
                                   )}
                                 >
                                   <Button

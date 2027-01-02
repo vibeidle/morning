@@ -1,6 +1,10 @@
 package notify_test
 
 import (
+	"context"
+	"encoding/json/v2"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -519,6 +523,347 @@ func TestAlertConfigRepeatRemindersToggle(t *testing.T) {
 		alerts := ev.ofType(event.SystemAlert)
 		if len(alerts) != 1 {
 			t.Fatalf("Sweep after re-enable emitted %d system.alert events, want 1 coalesced digest", len(alerts))
+		}
+	})
+}
+
+type barrierChannels struct {
+	mu      sync.Mutex
+	online  map[base.ChannelID]bool
+	onCheck func(base.ChannelID)
+}
+
+func (c *barrierChannels) IsOnline(id base.ChannelID) bool {
+	c.mu.Lock()
+	cb := c.onCheck
+	v := c.online[id]
+	c.mu.Unlock()
+	if cb != nil {
+		cb(id)
+	}
+	return v
+}
+
+func (c *barrierChannels) GetSession(context.Context, base.ChannelID, string) (model.Session, error) {
+	return model.Session{}, errors.ErrNotFound
+}
+
+// TestAlertConfigAckAllConcurrentWithDisableDoesNotAckHidden verifies M1: AckAll serializes with UpdateAlertConfig
+// so a newly hidden alert created after disabling its kind is never acknowledged by an overlapping AckAll.
+func TestAlertConfigAckAllConcurrentWithDisableDoesNotAckHidden(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		t0 := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+		clk := newFakeClock(t0)
+		ev := &fakeEvents{}
+
+		var armClock atomic.Bool
+		inClock := make(chan struct{})
+		releaseClock := make(chan struct{})
+		wrappedClock := func() time.Time {
+			if armClock.CompareAndSwap(true, false) {
+				close(inClock)
+				<-releaseClock
+			}
+			return clk.Now()
+		}
+
+		svc := notify.New(store, ev, notify.Options{
+			Clock:         wrappedClock,
+			BurstWindow:   15 * time.Second,
+			DisableTimers: true,
+		})
+
+		chA := createTestChannel(t, store, "Channel A", "telegram")
+		chB := createTestChannel(t, store, "Channel B", "slack")
+
+		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(chA.ID)})
+		clk.Advance(15 * time.Second)
+		svc.FlushAlertBurst(ctx)
+		ev.reset()
+
+		armClock.Store(true)
+		ackDone := make(chan error, 1)
+		go func() {
+			_, err := svc.AckAll(ctx)
+			ackDone <- err
+		}()
+		<-inClock
+
+		cfg := model.DefaultNotificationAlertConfig()
+		cfg.ChannelOffline.Enabled = false
+		if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
+			t.Fatalf("disable channelOffline: %v", err)
+		}
+		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(chB.ID)})
+		if snap, _ := svc.Alerts(ctx); snap.ActiveCount != 0 {
+			t.Fatalf("Alerts while disabled = %+v, want 0", snap)
+		}
+
+		close(releaseClock)
+		if err := <-ackDone; err != nil {
+			t.Fatalf("AckAll: %v", err)
+		}
+
+		rowB, err := store.NotificationState(ctx, "ops:channel_offline:"+string(chB.ID))
+		if err != nil {
+			t.Fatalf("NotificationState(chB): %v", err)
+		}
+		if rowB.AcknowledgedAt != nil {
+			t.Fatalf("hidden alert B was wrongly acknowledged: acknowledged_at=%v", rowB.AcknowledgedAt)
+		}
+
+		ev.reset()
+		cfg.ChannelOffline.Enabled = true
+		if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
+			t.Fatalf("re-enable channelOffline: %v", err)
+		}
+		snap, err := svc.Alerts(ctx)
+		if err != nil || snap.ActiveCount != 2 || snap.UnacknowledgedCount < 1 {
+			t.Fatalf("Alerts after re-enable = (%+v, %v), want active=2 and B unacknowledged", snap, err)
+		}
+		for _, it := range snap.Items {
+			if it.SourceID == string(chB.ID) && it.AcknowledgedAt != nil {
+				t.Fatalf("B should remain unacknowledged after re-enable: %+v", it)
+			}
+		}
+		clk.Advance(15 * time.Second)
+		svc.FlushAlertBurst(ctx)
+		if ev.count(event.SystemAlert) != 1 || ev.count(event.SystemNotificationDesktop) != 1 {
+			t.Fatalf("re-enable burst for B emitted alert=%d desktop=%d, want 1 each", ev.count(event.SystemAlert), ev.count(event.SystemNotificationDesktop))
+		}
+	})
+}
+
+// TestAlertConfigReopenFirstDeliveryDedup verifies M2: reopening a disabled kind emits the first notification
+// strictly once even when Sweep or FlushOutboxWindow runs before FlushAlertBurst.
+func TestAlertConfigReopenFirstDeliveryDedup(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		t.Run("reopenSweep", func(t *testing.T) {
+			ctx := t.Context()
+			t0 := time.Date(2027, 1, 2, 1, 0, 0, 0, time.UTC)
+			clk := newFakeClock(t0)
+			ev := &fakeEvents{}
+			svc := notify.New(store, ev, notify.Options{
+				Clock:         clk.Now,
+				BurstWindow:   15 * time.Second,
+				DisableTimers: true,
+			})
+
+			cfg := model.DefaultNotificationAlertConfig()
+			cfg.ChannelOffline.Enabled = false
+			cfg.RepeatReminders = false
+			if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
+				t.Fatalf("UpdateAlertConfig(disable): %v", err)
+			}
+
+			ch := createTestChannel(t, store, "Reopen Sweep Ch", "telegram")
+			svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(ch.ID)})
+			clk.Advance(15 * time.Second)
+			svc.FlushAlertBurst(ctx)
+			ev.reset()
+
+			clk.Advance(7 * time.Hour)
+			cfg.ChannelOffline.Enabled = true
+			if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
+				t.Fatalf("UpdateAlertConfig(enable): %v", err)
+			}
+
+			clk.Advance(5 * time.Second)
+			if err := svc.Sweep(ctx); err != nil {
+				t.Fatalf("Sweep: %v", err)
+			}
+			clk.Advance(10 * time.Second)
+			svc.FlushAlertBurst(ctx)
+
+			if ev.count(event.SystemAlert) != 1 || ev.count(event.SystemNotificationDesktop) != 1 {
+				t.Fatalf("reopenSweep emitted system.alert=%d desktop=%d, want 1 each", ev.count(event.SystemAlert), ev.count(event.SystemNotificationDesktop))
+			}
+			row, err := store.NotificationState(ctx, "ops:channel_offline:"+string(ch.ID))
+			if err != nil || row.LastNotifiedAt == nil {
+				t.Fatalf("reopenSweep row = (%+v, %v), want LastNotifiedAt set", row, err)
+			}
+		})
+
+		t.Run("reopenOutbox", func(t *testing.T) {
+			ctx := t.Context()
+			t0 := time.Date(2027, 1, 2, 2, 0, 0, 0, time.UTC)
+			clk := newFakeClock(t0)
+			ev := &fakeEvents{}
+			svc := notify.New(store, ev, notify.Options{
+				Clock:         clk.Now,
+				BurstWindow:   15 * time.Second,
+				DisableTimers: true,
+			})
+
+			cfg := model.DefaultNotificationAlertConfig()
+			cfg.OutboxFailed.Enabled = false
+			cfg.RepeatReminders = false
+			if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
+				t.Fatalf("UpdateAlertConfig(disable): %v", err)
+			}
+
+			ch := createTestChannel(t, store, "Reopen Outbox Ch", "slack")
+			ob1 := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+				{Position: 0, ChannelID: string(ch.ID), SessionID: "s1", Status: model.OutboxTargetStatusFailed, Error: "err1"},
+			})
+			svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob1.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+			clk.Advance(30 * time.Second)
+			svc.FlushOutboxWindow(ctx)
+			clk.Advance(15 * time.Second)
+			svc.FlushAlertBurst(ctx)
+			ev.reset()
+
+			ob2 := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+				{Position: 0, ChannelID: string(ch.ID), SessionID: "s1", Status: model.OutboxTargetStatusFailed, Error: "err2"},
+			})
+			svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob2.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+			clk.Advance(25 * time.Second)
+
+			cfg.OutboxFailed.Enabled = true
+			if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
+				t.Fatalf("UpdateAlertConfig(enable): %v", err)
+			}
+
+			clk.Advance(5 * time.Second)
+			svc.FlushOutboxWindow(ctx)
+			clk.Advance(10 * time.Second)
+			svc.FlushAlertBurst(ctx)
+
+			if ev.count(event.SystemAlert) != 1 || ev.count(event.SystemNotificationDesktop) != 1 {
+				t.Fatalf("reopenOutbox emitted system.alert=%d desktop=%d, want 1 each", ev.count(event.SystemAlert), ev.count(event.SystemNotificationDesktop))
+			}
+			row, err := store.NotificationState(ctx, "ops:outbox_failed:"+string(ch.ID))
+			if err != nil || row.LastNotifiedAt == nil {
+				t.Fatalf("reopenOutbox row = (%+v, %v), want LastNotifiedAt set", row, err)
+			}
+		})
+	})
+}
+
+// TestAlertConfigDisableWhileSweepInIsOnline verifies M3: disabling a kind while Sweep is paused in IsOnline
+// stops Sweep from emitting reminders or including the disabled kind in a digest.
+func TestAlertConfigDisableWhileSweepInIsOnline(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		t0 := time.Date(2027, 1, 2, 3, 0, 0, 0, time.UTC)
+		clk := newFakeClock(t0)
+		ev := &fakeEvents{}
+
+		inIsOnline := make(chan struct{})
+		releaseIsOnline := make(chan struct{})
+		var armed atomic.Bool
+		chStub := &barrierChannels{
+			online: map[base.ChannelID]bool{},
+			onCheck: func(base.ChannelID) {
+				if armed.CompareAndSwap(true, false) {
+					close(inIsOnline)
+					<-releaseIsOnline
+				}
+			},
+		}
+
+		svc := notify.New(store, ev, notify.Options{
+			Clock:         clk.Now,
+			BurstWindow:   15 * time.Second,
+			DisableTimers: true,
+		})
+		svc.SetChannels(chStub)
+
+		chA := createTestChannel(t, store, "Sweep Channel A", "telegram")
+		svc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(chA.ID)})
+		clk.Advance(15 * time.Second)
+		svc.FlushAlertBurst(ctx)
+		ev.reset()
+
+		clk.Advance(7 * time.Hour)
+		armed.Store(true)
+		sweepDone := make(chan error, 1)
+		go func() {
+			sweepDone <- svc.Sweep(ctx)
+		}()
+		<-inIsOnline
+
+		cfg := model.DefaultNotificationAlertConfig()
+		cfg.ChannelOffline.Enabled = false
+		if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
+			t.Fatalf("disable channelOffline during Sweep: %v", err)
+		}
+
+		close(releaseIsOnline)
+		if err := <-sweepDone; err != nil {
+			t.Fatalf("Sweep: %v", err)
+		}
+
+		if ev.count(event.SystemAlert) != 0 || ev.count(event.SystemNotificationDesktop) != 0 {
+			t.Fatalf("Sweep after disable emitted system.alert=%d desktop=%d, want 0 each", ev.count(event.SystemAlert), ev.count(event.SystemNotificationDesktop))
+		}
+
+		cfg.ChannelOffline.Enabled = true
+		if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
+			t.Fatalf("re-enable channelOffline: %v", err)
+		}
+		wh := model.Webhook{
+			ID:       base.NewWebhookID(),
+			Name:     "sweep-digest-hook",
+			URL:      "https://example.test/hook",
+			Secret:   "whsec_dGVzdA==",
+			Scope:    mustSQLJSON(t, `{}`),
+			Events:   sqltype.StringList{event.SystemAlert},
+			Status:   "enabled",
+			Metadata: mustSQLJSON(t, `{}`),
+		}
+		if err := store.SaveWebhook(ctx, &wh, true); err != nil {
+			t.Fatalf("SaveWebhook: %v", err)
+		}
+		_ = store.RecordWebhookDropWindow(ctx, wh.ID, clk.Now().Add(-time.Minute), clk.Now(), 2)
+		svc.OnWebhookDropRecorded(ctx, wh.ID)
+		clk.Advance(15 * time.Second)
+		svc.FlushAlertBurst(ctx)
+		ev.reset()
+
+		clk.Advance(24 * time.Hour)
+		inIsOnline2 := make(chan struct{})
+		releaseIsOnline2 := make(chan struct{})
+		var armed2 atomic.Bool
+		chStub.mu.Lock()
+		chStub.onCheck = func(base.ChannelID) {
+			if armed2.CompareAndSwap(true, false) {
+				close(inIsOnline2)
+				<-releaseIsOnline2
+			}
+		}
+		chStub.mu.Unlock()
+
+		armed2.Store(true)
+		sweepDone2 := make(chan error, 1)
+		go func() {
+			sweepDone2 <- svc.Sweep(ctx)
+		}()
+		<-inIsOnline2
+
+		cfg.ChannelOffline.Enabled = false
+		if _, err := svc.UpdateAlertConfig(ctx, cfg); err != nil {
+			t.Fatalf("disable channelOffline during mixed Sweep: %v", err)
+		}
+		close(releaseIsOnline2)
+		if err := <-sweepDone2; err != nil {
+			t.Fatalf("mixed Sweep: %v", err)
+		}
+
+		alertEvents := ev.ofType(event.SystemAlert)
+		if len(alertEvents) != 1 || ev.count(event.SystemNotificationDesktop) != 1 {
+			t.Fatalf("mixed Sweep emitted alert=%d desktop=%d, want 1 each (webhook_drop only)", len(alertEvents), ev.count(event.SystemNotificationDesktop))
+		}
+		var payload model.NotificationEventPayload
+		if err := json.Unmarshal(alertEvents[0].Data, &payload); err != nil {
+			t.Fatalf("unmarshal mixed Sweep payload: %v", err)
+		}
+		if payload.Kind != model.NotificationKindWebhookDrop {
+			t.Fatalf("mixed Sweep emitted kind=%q (alertEventType=%q), want webhook_drop single alert", payload.Kind, payload.AlertEventType)
 		}
 	})
 }

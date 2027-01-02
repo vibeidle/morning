@@ -67,8 +67,10 @@ export function notificationConfigQuery() {
 export function notificationAlertConfigQuery() {
   return queryOptions({
     queryKey: notificationKeys.alertConfig(),
-    queryFn: async () =>
-      unwrap<NotificationAlertConfigResp>(client.GET("/api/v1/notifications/alerts/config")),
+    queryFn: async ({ signal }) =>
+      unwrap<NotificationAlertConfigResp>(
+        client.GET("/api/v1/notifications/alerts/config", { signal }),
+      ),
   });
 }
 

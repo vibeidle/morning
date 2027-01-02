@@ -226,14 +226,16 @@ describe("AdminAlertsPage (C1)", () => {
     expect(((await screen.findByLabelText("连续失败次数")) as HTMLSelectElement).value).toBe("7");
   });
 
-  it("formats clearTipForAlert dynamically from saved threshold including singular n=1", () => {
+  it("formats clearTipForAlert dynamically from saved threshold including singular n=1 and unknown loading state", () => {
     chooseLocale("zh-Hans");
     expect(clearTipForAlert("automation_failures", 5)).toBe("移除这条告警；再连续失败 5 次才会再次告警");
     expect(clearTipForAlert("automation_failures", 1)).toBe("移除这条告警；再失败 1 次就会再次告警");
+    expect(clearTipForAlert("automation_failures", undefined)).toBe("移除这条告警；再连续失败达到设定次数才会再次告警");
 
     chooseLocale("en");
     expect(clearTipForAlert("automation_failures", 5)).toBe("Removes this alert. It returns after 5 more failures in a row.");
     expect(clearTipForAlert("automation_failures", 1)).toBe("Removes this alert. It returns after 1 more failure.");
+    expect(clearTipForAlert("automation_failures", undefined)).toBe("Removes this alert. It returns after failing the set number of times in a row.");
   });
 
   it("preserves unsaved draft while acknowledging alerts, guards navigation, locks only conditions during save, handles save failure/success, and restores heading focus", async () => {
@@ -523,5 +525,66 @@ describe("AdminAlertsPage (C1)", () => {
       expect(container.querySelector("[data-alerts-refresh-error]")).not.toBeNull(),
     );
     expect(screen.getByText("bot_1 通道持续离线")).toBeTruthy();
+  });
+
+  it("cancels stale in-flight alert config GET on save so late responses cannot overwrite freshly saved threshold", async () => {
+    let staleResolve!: (v: NotificationAlertConfigResp) => void;
+    let refetchCount = 0;
+
+    const { queryClient } = renderAlertsPage();
+    const select = (await screen.findByLabelText("连续失败次数")) as HTMLSelectElement;
+    expect(select.value).toBe("3");
+
+    const baseGet = vi.mocked(client.GET).getMockImplementation() as (path: string) => Promise<unknown>;
+    vi.mocked(client.GET).mockImplementation(async (path: string) => {
+      if (path === "/api/v1/notifications/alerts/config") {
+        refetchCount++;
+        if (refetchCount === 1) {
+          return reply(
+            await new Promise<NotificationAlertConfigResp>((resolve) => {
+              staleResolve = resolve;
+            }),
+          );
+        }
+      }
+      return (await baseGet(path)) as never;
+    });
+
+    const staleRefetch = queryClient.refetchQueries({ queryKey: ["notifications", "alertConfig"] });
+    await vi.waitFor(() => expect(refetchCount).toBe(1));
+
+    const putBodies: unknown[] = [];
+    vi.spyOn(client, "PUT").mockImplementation(async (_path: string, opts?: { body?: unknown }) => {
+      putBodies.push(opts?.body);
+      return reply(opts?.body);
+    });
+
+    fireEvent.change(select, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await vi.waitFor(() => expect(putBodies).toHaveLength(1));
+    await vi.waitFor(() => expect(select.value).toBe("5"));
+
+    staleResolve({ ...DEFAULT_ALERT_CONFIG, automationFailures: { enabled: true, threshold: 3 } });
+    await staleRefetch;
+    await vi.waitFor(() =>
+      expect(queryClient.getQueryData(["notifications", "alertConfig"])).toMatchObject({
+        automationFailures: { enabled: true, threshold: 5 },
+      }),
+    );
+
+    expect(select.value).toBe("5");
+
+    fireEvent.click(screen.getByRole("switch", { name: "重复提醒" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await vi.waitFor(() => expect(putBodies).toHaveLength(2));
+
+    expect(putBodies[0]).toMatchObject({
+      automationFailures: { enabled: true, threshold: 5 },
+      repeatReminders: true,
+    });
+    expect(putBodies[1]).toMatchObject({
+      automationFailures: { enabled: true, threshold: 5 },
+      repeatReminders: false,
+    });
   });
 });

@@ -574,9 +574,11 @@ func (s *Service) Ack(ctx context.Context, dedupKey string, acknowledged bool) (
 
 // AckAll marks every currently unacknowledged enabled operational alert as acknowledged.
 func (s *Service) AckAll(ctx context.Context) (int64, error) {
-	alertCfg := s.effectiveAlertConfig(ctx)
 	now := s.now()
+	s.rulesMu.Lock()
+	alertCfg := s.effectiveAlertConfig(ctx)
 	count, err := s.store.AckAllNotificationStates(ctx, now, alertCfg.DisabledKinds()...)
+	s.rulesMu.Unlock()
 	if err != nil {
 		return 0, err
 	}
