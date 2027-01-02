@@ -9486,7 +9486,6 @@ export interface components {
             dedupKey?: string;
             faultDomain?: string;
             firstTriggeredAt?: string;
-            /** @enum {string} */
             kind?: "channel_offline" | "automation_failures" | "outbox_failed" | "webhook_drop";
             lastNotifiedAt?: string;
             lastOccurredAt?: string;
@@ -9526,9 +9525,7 @@ export interface components {
         };
         "http.NotificationDeliveryResp": {
             alertEventType?: string;
-            /** @enum {string} */
             category?: "ops" | "attention" | "custom" | "test";
-            /** @enum {string} */
             channelKind?: "desktop" | "im";
             createdAt?: string;
             dedupKey?: string;
@@ -9540,7 +9537,6 @@ export interface components {
             link?: string;
             outboxID?: string;
             sourceName?: string;
-            /** @enum {string} */
             status?: "dispatched" | "pending" | "sent" | "skipped" | "failed";
             summary?: string;
             title?: string;
@@ -9564,16 +9560,13 @@ export interface components {
             ops?: boolean;
         };
         "http.NotificationTestReq": {
-            /** @enum {string} */
             channel: "desktop" | "im";
         };
         "http.NotificationTestResp": {
-            /** @enum {string} */
             channel?: "desktop" | "im";
             deliveryID?: string;
             error?: string;
             outboxID?: string;
-            /** @enum {string} */
             status?: "dispatched" | "pending" | "sent" | "skipped" | "failed";
         };
         "http.OutboxAssessmentReq": {
@@ -13016,11 +13009,7 @@ export interface components {
             message?: string;
         };
         "http.SuccessResp-http_NotificationAckAllResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
+            /** @description Code is "ok" on success. */
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.NotificationAckAllResp"];
@@ -13028,11 +13017,7 @@ export interface components {
             message?: string;
         };
         "http.SuccessResp-http_NotificationAlertResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
+            /** @description Code is "ok" on success. */
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.NotificationAlertResp"];
@@ -13040,11 +13025,7 @@ export interface components {
             message?: string;
         };
         "http.SuccessResp-http_NotificationAlertsResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
+            /** @description Code is "ok" on success. */
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.NotificationAlertsResp"];
@@ -13052,11 +13033,7 @@ export interface components {
             message?: string;
         };
         "http.SuccessResp-http_NotificationClearResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
+            /** @description Code is "ok" on success. */
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.NotificationClearResp"];
@@ -13064,11 +13041,7 @@ export interface components {
             message?: string;
         };
         "http.SuccessResp-http_NotificationConfigResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
+            /** @description Code is "ok" on success. */
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.NotificationConfigResp"];
@@ -13076,11 +13049,7 @@ export interface components {
             message?: string;
         };
         "http.SuccessResp-http_NotificationDeliveriesResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
+            /** @description Code is "ok" on success. */
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.NotificationDeliveriesResp"];
@@ -13088,11 +13057,7 @@ export interface components {
             message?: string;
         };
         "http.SuccessResp-http_NotificationTestResp": {
-            /**
-             * @description Code is "ok" on success.
-             * @example ok
-             * @enum {string}
-             */
+            /** @description Code is "ok" on success. */
             code: "ok";
             /** @description Data is this endpoint's response data, omitted when absent. */
             data?: components["schemas"]["http.NotificationTestResp"];
