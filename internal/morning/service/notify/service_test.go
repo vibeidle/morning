@@ -2052,3 +2052,124 @@ func TestOutboxConcurrentFlushAndClearDoesNotResurrectAlert(t *testing.T) {
 		}
 	})
 }
+
+func TestOutboxQuickMultiHopRetrySweepBeforeFlushWindow(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		ctx := t.Context()
+		t0 := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+		clk := newFakeClock(t0)
+		ev := &fakeEvents{}
+		svc := notify.New(store, ev, notify.Options{
+			Clock:         clk.Now,
+			BurstWindow:   15 * time.Second,
+			DisableTimers: true,
+		})
+		ch := createTestChannel(t, store, "Slack Quick Chain", "slack")
+		key := "ops:outbox_failed:" + string(ch.ID)
+
+		ob1 := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s1", Status: model.OutboxTargetStatusFailed, Error: "timeout"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob1.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		clk.Advance(30 * time.Second)
+		svc.FlushOutboxWindow(ctx)
+		clk.Advance(15 * time.Second)
+		svc.FlushAlertBurst(ctx)
+		if _, err := svc.Ack(ctx, key, true); err != nil {
+			t.Fatalf("Ack at 00:00:45: %v", err)
+		}
+		ev.reset()
+
+		clk.Advance(14*time.Minute + 5*time.Second)
+		retry1, created1, err := store.RetryOutbox(ctx, ob1.ID)
+		if err != nil || !created1 || retry1 == nil {
+			t.Fatalf("RetryOutbox(ob1): (%+v, %v, %v)", retry1, created1, err)
+		}
+		claimed1, err := store.ClaimOutboxNext(ctx, string(ch.ID))
+		if err != nil || claimed1 == nil || claimed1.OutboxID != retry1.ID {
+			t.Fatalf("ClaimOutboxNext(retry1): (%+v, %v)", claimed1, err)
+		}
+		claimed1.Status = model.OutboxTargetStatusFailed
+		claimed1.Error = "retry1 failed"
+		if _, err := store.FinishOutboxTarget(ctx, *claimed1); err != nil {
+			t.Fatalf("FinishOutboxTarget(retry1): %v", err)
+		}
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: retry1.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+
+		clk.Advance(6 * time.Second)
+		retry2, created2, err := store.RetryOutbox(ctx, retry1.ID)
+		if err != nil || !created2 || retry2 == nil {
+			t.Fatalf("RetryOutbox(retry1): (%+v, %v, %v)", retry2, created2, err)
+		}
+		claimed2, err := store.ClaimOutboxNext(ctx, string(ch.ID))
+		if err != nil || claimed2 == nil || claimed2.OutboxID != retry2.ID {
+			t.Fatalf("ClaimOutboxNext(retry2): (%+v, %v)", claimed2, err)
+		}
+		claimed2.Status = model.OutboxTargetStatusDone
+		claimed2.MessageIDs = sqltype.StringList{"m_ok_quick"}
+		if _, err := store.FinishOutboxTarget(ctx, *claimed2); err != nil {
+			t.Fatalf("FinishOutboxTarget(retry2): %v", err)
+		}
+
+		clk.Advance(4 * time.Second)
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep at 00:15:00: %v", err)
+		}
+		if snap, _ := svc.Alerts(ctx); snap.ActiveCount != 0 {
+			t.Fatalf("Sweep at 00:15:00 activeCount = %d, want 0", snap.ActiveCount)
+		}
+
+		clk.Advance(20 * time.Second)
+		svc.FlushOutboxWindow(ctx)
+		clk.Advance(15 * time.Second)
+		svc.FlushAlertBurst(ctx)
+
+		if snap, _ := svc.Alerts(ctx); snap.ActiveCount != 0 {
+			t.Fatalf("00:15:35 stale batch resurrected alert: activeCount=%d (%+v)", snap.ActiveCount, snap)
+		}
+		if ev.count(event.SystemAlert) != 0 {
+			t.Fatalf("00:15:35 stale batch emitted system.alert: %d, want 0", ev.count(event.SystemAlert))
+		}
+
+		clk.Advance(5 * time.Second)
+		obFast := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s_fast", Status: model.OutboxTargetStatusFailed, Error: "blip"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: obFast.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		obFastRetry, _, err := store.RetryOutbox(ctx, obFast.ID)
+		if err != nil || obFastRetry == nil {
+			t.Fatalf("RetryOutbox(obFast): (%+v, %v)", obFastRetry, err)
+		}
+		claimedFast, err := store.ClaimOutboxNext(ctx, string(ch.ID))
+		if err != nil || claimedFast == nil {
+			t.Fatalf("ClaimOutboxNext(obFast): (%+v, %v)", claimedFast, err)
+		}
+		claimedFast.Status = model.OutboxTargetStatusDone
+		claimedFast.MessageIDs = sqltype.StringList{"m_fast"}
+		if _, err := store.FinishOutboxTarget(ctx, *claimedFast); err != nil {
+			t.Fatalf("FinishOutboxTarget(obFast): %v", err)
+		}
+		clk.Advance(30 * time.Second)
+		svc.FlushOutboxWindow(ctx)
+		clk.Advance(15 * time.Second)
+		svc.FlushAlertBurst(ctx)
+		if snap, _ := svc.Alerts(ctx); snap.ActiveCount != 0 || ev.count(event.SystemAlert) != 0 {
+			t.Fatalf("resolved within 30s without Sweep must not alert: snap=%+v alerts=%d", snap, ev.count(event.SystemAlert))
+		}
+
+		clk.Advance(5 * time.Second)
+		obNew := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s_new", Status: model.OutboxTargetStatusFailed, Error: "real failure"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: obNew.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		clk.Advance(30 * time.Second)
+		svc.FlushOutboxWindow(ctx)
+		clk.Advance(15 * time.Second)
+		svc.FlushAlertBurst(ctx)
+		snap, _ := svc.Alerts(ctx)
+		if snap.ActiveCount != 1 || snap.UnacknowledgedCount != 1 || snap.Items[0].OccurrenceCount != 1 || ev.count(event.SystemAlert) != 1 {
+			t.Fatalf("new genuine failure after quick chain resolution must alert: snap=%+v events=%d", snap, ev.count(event.SystemAlert))
+		}
+	})
+}

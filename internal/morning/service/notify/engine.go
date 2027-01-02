@@ -143,7 +143,7 @@ func (s *Service) handleChannelRemoved(ctx context.Context, ev event.Event) {
 		return
 	}
 	s.resolveOpsState(ctx, channelOfflineKey(chID), false)
-	s.resolveOpsState(ctx, outboxFailedKey(chID), false)
+	s.resolveOutboxFailedState(ctx, outboxFailedKey(chID), s.now())
 }
 
 func (s *Service) handleRunFinished(ctx context.Context, ev event.Event) {
@@ -329,12 +329,27 @@ func (s *Service) FlushOutboxWindow(ctx context.Context) {
 	now := s.now()
 	for key, batch := range batches {
 		clearedAt := clearedSnapshot[key]
-		validCount := 0
-		var minArrived, maxArrived time.Time
-		for _, ts := range batch.outboxIDs {
+		candidateIDs := make([]string, 0, len(batch.outboxIDs))
+		for id, ts := range batch.outboxIDs {
 			if !clearedAt.IsZero() && !ts.After(clearedAt) {
 				continue
 			}
+			candidateIDs = append(candidateIDs, id)
+		}
+		if len(candidateIDs) == 0 {
+			continue
+		}
+		resolvedIDs, err := s.store.ResolvedOutboxRetryIDs(ctx, candidateIDs)
+		if err != nil {
+			resolvedIDs = nil
+		}
+		validCount := 0
+		var minArrived, maxArrived time.Time
+		for _, id := range candidateIDs {
+			if resolvedIDs[id] {
+				continue
+			}
+			ts := batch.outboxIDs[id]
 			validCount++
 			if minArrived.IsZero() || ts.Before(minArrived) {
 				minArrived = ts
@@ -653,7 +668,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 }
 
 // reconcileOpsState returns true if st was deleted (source gone/disabled or fault condition recovered).
-func (s *Service) reconcileOpsState(ctx context.Context, st model.NotificationState, _ time.Time) bool {
+func (s *Service) reconcileOpsState(ctx context.Context, st model.NotificationState, now time.Time) bool {
 	switch st.Kind {
 	case model.NotificationKindChannelOffline:
 		if _, err := s.store.Channel(ctx, st.SourceID); err != nil {
@@ -724,17 +739,32 @@ func (s *Service) reconcileOpsState(ctx context.Context, st model.NotificationSt
 	case model.NotificationKindOutboxFailed:
 		if st.SourceID != "" {
 			if _, err := s.store.Channel(ctx, st.SourceID); err != nil && errors.Is(err, errors.ErrNotFound) {
-				s.resolveOpsState(ctx, st.DedupKey, false)
+				s.resolveOutboxFailedState(ctx, st.DedupKey, now)
 				return true
 			}
 		}
-		hasFailed, err := s.store.HasOrdinaryFailedOutboxTargets(ctx, st.SourceID)
-		if err == nil && !hasFailed {
-			s.resolveOpsState(ctx, st.DedupKey, false)
-			return true
-		}
+		return s.reconcileOutboxFailedIfClear(ctx, st.DedupKey, st.SourceID, now)
 	}
 	return false
+}
+
+func (s *Service) resolveOutboxFailedState(ctx context.Context, dedupKey string, resolvedAt time.Time) {
+	s.outboxFlushMu.Lock()
+	defer s.outboxFlushMu.Unlock()
+	s.pruneOutboxBatchOnClear(dedupKey, resolvedAt)
+	s.resolveOpsState(ctx, dedupKey, false)
+}
+
+func (s *Service) reconcileOutboxFailedIfClear(ctx context.Context, dedupKey, channelID string, resolvedAt time.Time) bool {
+	s.outboxFlushMu.Lock()
+	defer s.outboxFlushMu.Unlock()
+	hasFailed, err := s.store.HasOrdinaryFailedOutboxTargets(ctx, channelID)
+	if err != nil || hasFailed {
+		return false
+	}
+	s.pruneOutboxBatchOnClear(dedupKey, resolvedAt)
+	s.resolveOpsState(ctx, dedupKey, false)
+	return true
 }
 
 func (s *Service) reconcilePendingDeliveries(ctx context.Context, now time.Time) error {

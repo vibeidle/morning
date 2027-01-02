@@ -556,3 +556,32 @@ WHERE outbox.status IN (?, ?)
 	}
 	return false, nil
 }
+
+// ResolvedOutboxRetryIDs returns the subset of outboxIDs whose retry chain has reached
+// a resolved terminal status (done or canceled).
+func (s *Store) ResolvedOutboxRetryIDs(ctx context.Context, outboxIDs []string) (map[string]bool, error) {
+	if len(outboxIDs) == 0 {
+		return nil, nil
+	}
+	query := `
+WITH RECURSIVE resolved_retries(id) AS (
+	SELECT retry_from_id
+	FROM outbox
+	WHERE retry_from_id IS NOT NULL AND retry_from_id <> '' AND status IN (?, ?)
+	UNION
+	SELECT parent.retry_from_id
+	FROM outbox parent
+	JOIN resolved_retries rr ON parent.id = rr.id
+	WHERE parent.retry_from_id IS NOT NULL AND parent.retry_from_id <> ''
+)
+SELECT id FROM resolved_retries WHERE id IN ?`
+	var ids []string
+	if err := s.handle.Read().WithContext(ctx).Raw(query, model.OutboxStatusDone, model.OutboxStatusCanceled, outboxIDs).Scan(&ids).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
