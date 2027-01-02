@@ -308,6 +308,9 @@ func (s *Service) enqueueOutboxFailure(outboxID, channelID, channelName string) 
 
 // FlushOutboxWindow flushes the 30s aggregated outbox failure windows (exported for deterministic tests).
 func (s *Service) FlushOutboxWindow(ctx context.Context) {
+	s.outboxFlushMu.Lock()
+	defer s.outboxFlushMu.Unlock()
+
 	s.mu.Lock()
 	if s.outboxTimer != nil {
 		s.outboxTimer.Stop()

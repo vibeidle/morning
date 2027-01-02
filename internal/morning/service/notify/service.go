@@ -102,6 +102,7 @@ type Service struct {
 	disableTimers    bool
 
 	mu              sync.Mutex
+	outboxFlushMu   sync.Mutex
 	watermarkMu     sync.Mutex
 	started         bool
 	closed          bool
@@ -508,6 +509,10 @@ func (s *Service) Clear(ctx context.Context, dedupKey string) (bool, error) {
 	key := strings.TrimSpace(dedupKey)
 	if key == "" {
 		return false, errors.ErrInvalidArgument.New("dedupKey is required.")
+	}
+	if strings.HasPrefix(key, "ops:outbox_failed:") {
+		s.outboxFlushMu.Lock()
+		defer s.outboxFlushMu.Unlock()
 	}
 	st, err := s.store.NotificationState(ctx, key)
 	if err != nil {

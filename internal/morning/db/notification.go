@@ -504,19 +504,45 @@ func (s *Store) CountConsecutiveFailedAutomationAssignments(ctx context.Context,
 
 // HasOrdinaryFailedOutboxTargets reports whether any failed/partial non-system:notify Outbox task
 // still has at least one unresolved ordinary failed target (non-unknown, not failed-with-message-ids,
-// and not superseded by a RetryOutbox successor task) for channelID (or across all channels when empty).
+// and not resolved by a RetryOutbox descendant reaching done or canceled) for channelID
+// (or across all channels when empty).
 func (s *Store) HasOrdinaryFailedOutboxTargets(ctx context.Context, channelID string) (bool, error) {
-	q := s.handle.Read().WithContext(ctx).
-		Model(&model.OutboxTarget{}).
-		Joins("JOIN outbox ON outbox.id = outbox_targets.outbox_id").
-		Where("outbox.status IN ? AND outbox.author_id <> ?", []string{model.OutboxStatusFailed, model.OutboxStatusPartial}, model.NotificationOutboxAuthorID).
-		Where("outbox_targets.status IN ? AND outbox_targets.outcome_unknown = ?", []string{model.OutboxTargetStatusFailed, model.OutboxTargetStatusDeniedByPlugin}, false).
-		Where("(outbox_targets.status <> ? OR NOT EXISTS (SELECT 1 FROM outbox child WHERE child.retry_from_id = outbox.id))", model.OutboxTargetStatusFailed)
+	query := `
+WITH RECURSIVE resolved_retries(id) AS (
+	SELECT retry_from_id
+	FROM outbox
+	WHERE retry_from_id IS NOT NULL AND retry_from_id <> '' AND status IN (?, ?)
+	UNION
+	SELECT parent.retry_from_id
+	FROM outbox parent
+	JOIN resolved_retries rr ON parent.id = rr.id
+	WHERE parent.retry_from_id IS NOT NULL AND parent.retry_from_id <> ''
+)
+SELECT outbox_targets.status, outbox_targets.outcome_unknown, outbox_targets.message_ids
+FROM outbox_targets
+JOIN outbox ON outbox.id = outbox_targets.outbox_id
+WHERE outbox.status IN (?, ?)
+  AND outbox.author_id <> ?
+  AND outbox_targets.status IN (?, ?)
+  AND outbox_targets.outcome_unknown = ?
+  AND (outbox_targets.status <> ? OR outbox.id NOT IN (SELECT id FROM resolved_retries))`
+	args := []any{
+		model.OutboxStatusDone,
+		model.OutboxStatusCanceled,
+		model.OutboxStatusFailed,
+		model.OutboxStatusPartial,
+		model.NotificationOutboxAuthorID,
+		model.OutboxTargetStatusFailed,
+		model.OutboxTargetStatusDeniedByPlugin,
+		false,
+		model.OutboxTargetStatusFailed,
+	}
 	if channelID != "" {
-		q = q.Where("outbox_targets.channel_id = ?", channelID)
+		query += " AND outbox_targets.channel_id = ?"
+		args = append(args, channelID)
 	}
 	rows := []model.OutboxTarget{}
-	if err := q.Select("outbox_targets.status, outbox_targets.outcome_unknown, outbox_targets.message_ids").Find(&rows).Error; err != nil {
+	if err := s.handle.Read().WithContext(ctx).Raw(query, args...).Scan(&rows).Error; err != nil {
 		return false, err
 	}
 	for _, tgt := range rows {

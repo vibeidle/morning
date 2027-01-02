@@ -1900,3 +1900,155 @@ func TestAutomationConsecutiveFailuresUncappedAboveFifty(t *testing.T) {
 		}
 	})
 }
+
+func TestOutboxPendingRetryPreservesAckThroughSweepAndMultiHopRetry(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 15, 0, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		svc := notify.New(store, ev, notify.Options{
+			Clock:         clk.Now,
+			BurstWindow:   15 * time.Second,
+			DisableTimers: true,
+		})
+		ch := createTestChannel(t, store, "Slack Pending Retry", "slack")
+
+		ob1 := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(ch.ID), SessionID: "s1", Status: model.OutboxTargetStatusFailed, Error: "timeout"},
+		})
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob1.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		svc.FlushOutboxWindow(ctx)
+		svc.FlushAlertBurst(ctx)
+		key := "ops:outbox_failed:" + string(ch.ID)
+		if _, err := svc.Ack(ctx, key, true); err != nil {
+			t.Fatalf("Ack: %v", err)
+		}
+		ev.reset()
+
+		retry1, created, err := store.RetryOutbox(ctx, ob1.ID)
+		if err != nil || !created || retry1 == nil {
+			t.Fatalf("RetryOutbox(ob1) = (%+v, %v, %v)", retry1, created, err)
+		}
+
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep while retry pending: %v", err)
+		}
+		snap, err := svc.Alerts(ctx)
+		if err != nil || snap.ActiveCount != 1 || snap.UnacknowledgedCount != 0 || snap.Items[0].AcknowledgedAt == nil {
+			t.Fatalf("pending retry must preserve alert and ACK, got (%+v, %v)", snap, err)
+		}
+
+		claimed1, err := store.ClaimOutboxNext(ctx, string(ch.ID))
+		if err != nil || claimed1 == nil || claimed1.OutboxID != retry1.ID {
+			t.Fatalf("ClaimOutboxNext(retry1) = (%+v, %v)", claimed1, err)
+		}
+		claimed1.Status = model.OutboxTargetStatusFailed
+		claimed1.Error = "still failing"
+		if _, err := store.FinishOutboxTarget(ctx, *claimed1); err != nil {
+			t.Fatalf("FinishOutboxTarget(retry1 failed): %v", err)
+		}
+		clk.Advance(5 * time.Second)
+		svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: retry1.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+		clk.Advance(30 * time.Second)
+		svc.FlushOutboxWindow(ctx)
+		clk.Advance(15 * time.Second)
+		svc.FlushAlertBurst(ctx)
+
+		snap, _ = svc.Alerts(ctx)
+		if snap.ActiveCount != 1 || snap.UnacknowledgedCount != 0 || snap.Items[0].OccurrenceCount != 2 {
+			t.Fatalf("failed retry must keep alert ACKed with occurrenceCount=2, got %+v", snap)
+		}
+		if ev.count(event.SystemAlert) != 0 {
+			t.Fatalf("failed retry re-notified ACKed admin: system.alert=%d, want 0", ev.count(event.SystemAlert))
+		}
+
+		retry2, created2, err := store.RetryOutbox(ctx, retry1.ID)
+		if err != nil || !created2 || retry2 == nil {
+			t.Fatalf("RetryOutbox(retry1) = (%+v, %v, %v)", retry2, created2, err)
+		}
+		claimed2, err := store.ClaimOutboxNext(ctx, string(ch.ID))
+		if err != nil || claimed2 == nil || claimed2.OutboxID != retry2.ID {
+			t.Fatalf("ClaimOutboxNext(retry2) = (%+v, %v)", claimed2, err)
+		}
+		claimed2.Status = model.OutboxTargetStatusDone
+		claimed2.MessageIDs = sqltype.StringList{"m_ok_hop2"}
+		if _, err := store.FinishOutboxTarget(ctx, *claimed2); err != nil {
+			t.Fatalf("FinishOutboxTarget(retry2 done): %v", err)
+		}
+
+		if err := svc.Sweep(ctx); err != nil {
+			t.Fatalf("Sweep after multi-hop retry done: %v", err)
+		}
+		if snap, _ = svc.Alerts(ctx); snap.ActiveCount != 0 {
+			t.Fatalf("multi-hop retry done must auto-resolve alert, got activeCount=%d", snap.ActiveCount)
+		}
+	})
+}
+
+func TestOutboxConcurrentFlushAndClearDoesNotResurrectAlert(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 0, 1, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		svc := notify.New(store, ev, notify.Options{
+			Clock:         clk.Now,
+			BurstWindow:   15 * time.Second,
+			DisableTimers: true,
+		})
+		ch := createTestChannel(t, store, "Slack Flush Clear", "slack")
+		key := "ops:outbox_failed:" + string(ch.ID)
+
+		for range 5 {
+			ob1 := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+				{Position: 0, ChannelID: string(ch.ID), SessionID: "s1", Status: model.OutboxTargetStatusFailed, Error: "e1"},
+			})
+			svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob1.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+			clk.Advance(30 * time.Second)
+			svc.FlushOutboxWindow(ctx)
+			clk.Advance(15 * time.Second)
+			svc.FlushAlertBurst(ctx)
+			ev.reset()
+
+			ob2 := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+				{Position: 0, ChannelID: string(ch.ID), SessionID: "s2", Status: model.OutboxTargetStatusFailed, Error: "e2"},
+			})
+			svc.HandleEvent(ctx, event.Event{Type: event.OutboxFinished, Data: mustJSON(t, model.OutboxFinished{OutboxID: ob2.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"})})
+
+			clk.Advance(30 * time.Second)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			var clearErr error
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				<-start
+				svc.FlushOutboxWindow(ctx)
+			}()
+			go func() {
+				defer wg.Done()
+				<-start
+				clk.Advance(time.Second)
+				_, clearErr = svc.Clear(ctx, key)
+			}()
+			close(start)
+			wg.Wait()
+			if clearErr != nil {
+				t.Fatalf("concurrent Clear error: %v", clearErr)
+			}
+
+			clk.Advance(15 * time.Second)
+			svc.FlushAlertBurst(ctx)
+
+			if snap, _ := svc.Alerts(ctx); snap.ActiveCount != 0 {
+				t.Fatalf("concurrent flush + clear resurrected alert: activeCount=%d", snap.ActiveCount)
+			}
+			if ev.count(event.SystemAlert) != 0 {
+				t.Fatalf("concurrent flush + clear emitted stale alert: count=%d", ev.count(event.SystemAlert))
+			}
+
+			clk.Advance(2 * time.Second)
+		}
+	})
+}
