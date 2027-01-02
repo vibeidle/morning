@@ -1158,3 +1158,38 @@ it("M1: toggling rule A and stepping to rule B before A's PUT resolves never ove
   await waitFor(() => expect((screen.getByLabelText("规则名称") as HTMLInputElement).value).toBe("每周一整理客户回访"));
   expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
 });
+
+it("Wave1 #1: renders dedicated Filter row with folded 'Direct chats or mentions' badge and removes duplicate mention text from Condition row", async () => {
+  const rule = automation({
+    id: "tsk_filter_detail",
+    name: "客户群退款分诊",
+    trigger: "message",
+    sessionRules: [{ channelID: "ch_1", sessionIDs: ["grp_1"], self: "exclude" }],
+    debounceSeconds: 30,
+    messageFilters: [
+      { mentionSelf: true, contains: ["退款", "故障"], prefixes: ["/ask "], ignorePrefixes: ["#"] },
+      { directOnly: true, contains: ["退款", "故障"], prefixes: ["/ask "], ignorePrefixes: ["#"] },
+    ],
+  });
+
+  vi.spyOn(client, "GET").mockImplementation((async (path: string) => {
+    if (path === "/api/v1/automations") return page([rule]);
+    if (path === "/api/v1/automations/{automationID}") return ok(rule);
+    if (path === "/api/v1/channels") return page([{ id: "ch_1", type: "telegram", name: "acme_support_bot", online: true }]);
+    if (path === "/api/v1/bots") return ok({ items: [] });
+    if (path === "/api/v1/attention") return ok({ items: [], counts: { all: 0, outbox: 0, action: 0, question: 0, attention: 0 } });
+    return page([]);
+  }) as never);
+
+  setup("/automations/tsk_filter_detail");
+  await screen.findByLabelText("规则名称");
+
+  const filterSummary = document.querySelector("[data-automation-filters-summary]") as HTMLElement;
+  expect(filterSummary).toBeTruthy();
+  expect(filterSummary.textContent).toContain("私聊或 @我");
+  expect(filterSummary.textContent).toContain("退款, 故障");
+  expect(filterSummary.textContent).toContain("/ask␣");
+  expect(filterSummary.textContent).toContain("#");
+  const article = document.querySelector("[data-automation-detail-article]") as HTMLElement;
+  expect(article.textContent).not.toContain("仅被 @ 时");
+});

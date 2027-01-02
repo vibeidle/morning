@@ -10,20 +10,40 @@ import {
   Info,
   MessageSquareReply,
   Play,
+  Plus,
   Radio,
   Repeat,
+  ScanSearch,
   Server,
   Timer,
   Trash2,
   Zap,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   GuidedFormLayout,
   GuidedStep,
   SegmentedControl,
   computeStepStatuses,
 } from "@/components/automations/guided-form";
+import { HistoryPreviewDrawer, type PreviewHistoryReq } from "@/components/automations/history-preview-drawer";
+import {
+  MessageFilterBadges,
+  createBlankGroup,
+  createDefaultFilterEditor,
+  deserializeMessageFilters,
+  filterEditorHasEmptyGroup,
+  filterTargetHint,
+  filterTargetLabel,
+  isFilterGroupEmpty,
+  messageFiltersSignature,
+  nextFilterGroupUid,
+  serializeMessageFilters,
+  type FilterEditorState,
+  type FilterGroupDraft,
+  type GroupFilterTarget,
+  type SingleFilterTarget,
+} from "@/components/automations/message-filter-utils";
 import { PermissionTierPicker } from "@/components/automations/permission-tier-picker";
 import { ChannelSessionRulesPicker } from "@/components/channel-session-picker";
 import { EntityPicker } from "@/components/entity-picker";
@@ -36,6 +56,7 @@ import { modShortcut } from "@/lib/platform";
 import { PromptInput } from "@/components/prompt-input";
 import { Button } from "@/components/ui/button";
 import { Badge, LoadError } from "@/components/ui/display";
+import { TagInput } from "@/components/ui/tag-input";
 import {
   Checkbox,
   Field,
@@ -256,7 +277,7 @@ export const AUTOMATION_TEMPLATES: AutomationTemplate[] = [
     patch: {
       actionKind: "agent",
       trigger: "message",
-      mentionSelf: true,
+      filterEditor: createDefaultFilterEditor(true),
       permissionMode: "standard",
       recentMessages: "0",
       debounceSeconds: "10",
@@ -368,7 +389,7 @@ type FormState = {
   allow: string[];
   deny: string[];
   functionArguments: Partial<Record<LibraryBindingKind, string>>;
-  mentionSelf: boolean;
+  filterEditor: FilterEditorState;
   debounceSeconds: string;
   dedupKey: string;
   permissionMode: PermissionMode;
@@ -509,7 +530,6 @@ function initial(
   initialTemplate?: AutomationTemplateID,
   defaultTrigger?: Trigger,
 ): FormState {
-  const filter = task?.messageFilters?.[0];
   const actionKind: ActionKind =
     task?.action.kind === "script" || task?.action.kind === "agent" || task?.action.kind === "tool"
       ? task.action.kind
@@ -545,7 +565,9 @@ function initial(
     allow: task?.senders?.allow ?? [],
     deny: task?.senders?.deny ?? [],
     functionArguments: {},
-    mentionSelf: task ? (filter?.mentionSelf ?? false) : trigger === "message",
+    filterEditor: task
+      ? deserializeMessageFilters(task.messageFilters, false)
+      : createDefaultFilterEditor(trigger === "message"),
     debounceSeconds: task?.debounceSeconds ? String(task.debounceSeconds) : "",
     dedupKey: task?.dedupKey ?? "",
     permissionMode: normalizePermissionMode(task?.permissionMode),
@@ -683,7 +705,7 @@ function buildBody(
     if (s.trigger === "cron") body.cron = s.cron.trim();
     if (s.trigger === "event") body.events = s.events;
     if (s.trigger === "message") {
-      body.messageFilters = s.mentionSelf ? [{ mentionSelf: true }] : [];
+      body.messageFilters = serializeMessageFilters(s.filterEditor);
       if (int(s.debounceSeconds) > 0) body.debounceSeconds = int(s.debounceSeconds);
     }
     const dedupKey = s.dedupKey.trim();
@@ -749,7 +771,7 @@ function buildBody(
       body.events = [];
     }
     if (s.trigger === "message") {
-      body.messageFilters = s.mentionSelf ? [{ mentionSelf: true }] : [];
+      body.messageFilters = serializeMessageFilters(s.filterEditor);
       if (int(s.debounceSeconds) > 0 || (task.debounceSeconds ?? 0) > 0) {
         body.debounceSeconds = int(s.debounceSeconds);
       }
@@ -777,11 +799,10 @@ function buildBody(
       body.events = s.events;
     }
     if (s.trigger === "message") {
-      if (s.mentionSelf !== ini.mentionSelf) {
-        const baseFilter = task.messageFilters?.[0] || {};
-        body.messageFilters = s.mentionSelf
-          ? [{ ...baseFilter, mentionSelf: true }, ...(task.messageFilters?.slice(1) || [])]
-          : [];
+      const nextFilters = serializeMessageFilters(s.filterEditor);
+      const prevFilters = serializeMessageFilters(ini.filterEditor);
+      if (messageFiltersSignature(nextFilters) !== messageFiltersSignature(prevFilters)) {
+        body.messageFilters = nextFilters;
       }
       if (int(s.debounceSeconds) !== int(ini.debounceSeconds)) {
         body.debounceSeconds = int(s.debounceSeconds);
@@ -806,6 +827,7 @@ type FieldErrorKey =
   | "cron"
   | "events"
   | "sessionRules"
+  | "messageFilters"
   | "debounceSeconds"
   | "recentMessages"
   | "dedupKey";
@@ -873,6 +895,9 @@ function validate(
     if (s.sessionRules.filter((r) => r.channelID).length === 0) {
       e.sessionRules = () => automationsText.chooseAtLeastOneChannel;
     }
+    if (filterEditorHasEmptyGroup(s.filterEditor)) {
+      e.messageFilters = () => automationsText.filterEmptyGroupFooterError;
+    }
     const debounce = s.debounceSeconds.trim();
     if (debounce && (!Number.isFinite(Number(debounce)) || Number(debounce) < 0 || !Number.isInteger(Number(debounce)))) {
       e.debounceSeconds = () => automationsText.debounceMustBeANonnegativeInteger;
@@ -913,7 +938,7 @@ const SCENARIO_STARTERS: readonly ScenarioStarter[] = [
       ...prev,
       name: automationsText.scenarioReplyName,
       trigger: "message",
-      mentionSelf: true,
+      filterEditor: createDefaultFilterEditor(true),
       debounceSeconds: "10",
       at: "",
       cron: "",
@@ -938,7 +963,7 @@ const SCENARIO_STARTERS: readonly ScenarioStarter[] = [
       at: "",
       events: [],
       sessionRules: [],
-      mentionSelf: false,
+      filterEditor: createDefaultFilterEditor(false),
       debounceSeconds: "",
       actionKind: "agent",
       agentPrompt: automationsText.scenarioDigestPrompt,
@@ -961,7 +986,7 @@ const SCENARIO_STARTERS: readonly ScenarioStarter[] = [
         cron: "",
         events: [],
         sessionRules: [],
-        mentionSelf: false,
+        filterEditor: createDefaultFilterEditor(false),
         debounceSeconds: "",
         actionKind: "agent",
         agentPrompt: automationsText.scenarioOncePrompt,
@@ -1092,6 +1117,13 @@ export function AutomationForm({
   const [invalidJSON, setInvalidJSON] = useState<Record<string, InputProblem>>({});
   const [picking, setPicking] = useState<"allow" | "deny">();
   const [errors, setErrors] = useState<Partial<Record<FieldErrorKey, () => string>>>({});
+  const [tagErrors, setTagErrors] = useState<Record<string, string | undefined>>({});
+  const tagErrorsRef = useRef<Record<string, string | undefined>>({});
+  const tagValidatorsRef = useRef<Map<string, () => boolean>>(new Map());
+  const [showFilterErrors, setShowFilterErrors] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const previewBtnRef = useRef<HTMLButtonElement>(null);
+  const formRootRef = useRef<HTMLDivElement>(null);
   const [mcpValidationTriggered, setMcpValidationTriggered] = useState(false);
   const [saveError, setSaveError] = useState<() => string>();
   const saveErrorRef = useRef<HTMLParagraphElement>(null);
@@ -1113,7 +1145,15 @@ export function AutomationForm({
     onTriggerChange?.(s.trigger, false);
   }, [s.trigger, onTriggerChange]);
 
-  const dirty = JSON.stringify(s) !== JSON.stringify(baseline);
+  const semanticSnapshot = (state: FormState) =>
+    JSON.stringify({
+      ...state,
+      filterEditor: {
+        filters: serializeMessageFilters(state.filterEditor),
+        hasEmptyGroup: state.trigger === "message" && filterEditorHasEmptyGroup(state.filterEditor),
+      },
+    });
+  const dirty = semanticSnapshot(s) !== semanticSnapshot(baseline);
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
@@ -1316,17 +1356,17 @@ export function AutomationForm({
     setS((prev) => {
       if (prev.trigger === nextTrigger) return prev;
       const keepSessionRules = nextTrigger === "message" || nextTrigger === "event";
-      const nextMentionSelf =
+      const nextFilterEditor =
         nextTrigger === "message"
           ? editing && baseline.trigger === "message"
-            ? baseline.mentionSelf
-            : true
-          : false;
+            ? baseline.filterEditor
+            : createDefaultFilterEditor(true)
+          : createDefaultFilterEditor(false);
       return {
         ...prev,
         trigger: nextTrigger,
         sessionRules: keepSessionRules ? prev.sessionRules : [],
-        mentionSelf: nextMentionSelf,
+        filterEditor: nextFilterEditor,
         debounceSeconds: nextTrigger === "message" ? prev.debounceSeconds : "",
         cron: nextTrigger === "cron" ? prev.cron || "0 9 * * *" : "",
         cronPreset: nextTrigger === "cron" ? prev.cronPreset || "daily" : "daily",
@@ -1337,6 +1377,12 @@ export function AutomationForm({
         events: nextTrigger === "event" ? prev.events : [],
       };
     });
+    if (nextTrigger !== "message") {
+      setPreviewOpen(false);
+      setShowFilterErrors(false);
+      tagErrorsRef.current = {};
+      setTagErrors({});
+    }
     setErrors((prev) => ({
       ...prev,
       at: undefined,
@@ -1344,8 +1390,239 @@ export function AutomationForm({
       cron: undefined,
       events: undefined,
       sessionRules: undefined,
+      messageFilters: undefined,
       debounceSeconds: undefined,
     }));
+  };
+
+  const setFilterEditor = (updater: (prev: FilterEditorState) => FilterEditorState) => {
+    setS((prev) => ({ ...prev, filterEditor: updater(prev.filterEditor) }));
+    setErrors((prev) => (prev.messageFilters ? { ...prev, messageFilters: undefined } : prev));
+  };
+
+  const updateSingleFilter = (patch: Partial<{ target: SingleFilterTarget; contains: string[]; prefixes: string[]; ignorePrefixes: string[] }>) => {
+    setFilterEditor((prev) => {
+      if (prev.mode !== "single") return prev;
+      if (
+        patch.target !== undefined &&
+        patch.target === prev.single.target &&
+        patch.contains === undefined &&
+        patch.prefixes === undefined &&
+        patch.ignorePrefixes === undefined
+      ) {
+        return prev;
+      }
+      return {
+        mode: "single",
+        single: {
+          ...prev.single,
+          ...patch,
+        },
+      };
+    });
+  };
+
+  const updateGroupFilter = (uid: string, patch: Partial<{ target: GroupFilterTarget; contains: string[]; prefixes: string[]; ignorePrefixes: string[] }>) => {
+    setFilterEditor((prev) => {
+      if (prev.mode !== "multi") return prev;
+      let changed = false;
+      const groups = prev.groups.map((g) => {
+        if (g.uid !== uid) return g;
+        if (
+          patch.target !== undefined &&
+          patch.target === g.target &&
+          patch.contains === undefined &&
+          patch.prefixes === undefined &&
+          patch.ignorePrefixes === undefined
+        ) {
+          return g;
+        }
+        changed = true;
+        return { ...g, ...patch };
+      });
+      return changed ? { mode: "multi", groups } : prev;
+    });
+  };
+
+  const addOrFilterGroup = () => {
+    if (s.filterEditor.mode === "single") {
+      tagErrorsRef.current = {};
+      tagValidatorsRef.current.clear();
+      setTagErrors({});
+    }
+    setFilterEditor((prev) => {
+      if (prev.mode === "multi") {
+        if (prev.groups.length >= 20) return prev;
+        return { mode: "multi", groups: [...prev.groups, createBlankGroup()] };
+      }
+      const b = prev.single;
+      const baseGroups: FilterGroupDraft[] =
+        b.target === "either"
+          ? (["at", "direct"] as const).map((t) => ({
+              uid: nextFilterGroupUid(),
+              target: t,
+              contains: [...b.contains],
+              prefixes: [...b.prefixes],
+              ignorePrefixes: [...b.ignorePrefixes],
+            }))
+          : [
+              {
+                uid: nextFilterGroupUid(),
+                target: b.target,
+                contains: [...b.contains],
+                prefixes: [...b.prefixes],
+                ignorePrefixes: [...b.ignorePrefixes],
+              },
+            ];
+      return { mode: "multi", groups: [...baseGroups, createBlankGroup()] };
+    });
+  };
+
+  const removeOrFilterGroup = (uid: string) => {
+    const pruneKeys = [`${uid}:contains`, `${uid}:prefixes`, `${uid}:ignorePrefixes`];
+    const nextRef = { ...tagErrorsRef.current };
+    for (const k of pruneKeys) {
+      delete nextRef[k];
+      tagValidatorsRef.current.delete(k);
+    }
+    if (s.filterEditor.mode === "multi") {
+      const rest = s.filterEditor.groups.filter((g) => g.uid !== uid);
+      if (rest.length === 1) {
+        tagErrorsRef.current = {};
+        tagValidatorsRef.current.clear();
+        setTagErrors({});
+      } else {
+        tagErrorsRef.current = nextRef;
+        setTagErrors(nextRef);
+      }
+    } else {
+      tagErrorsRef.current = nextRef;
+      setTagErrors(nextRef);
+    }
+    setFilterEditor((prev) => {
+      if (prev.mode !== "multi") return prev;
+      const rest = prev.groups.filter((g) => g.uid !== uid);
+      if (rest.length === 1) {
+        const only = rest[0];
+        return {
+          mode: "single",
+          single: {
+            target: only.target,
+            contains: [...only.contains],
+            prefixes: [...only.prefixes],
+            ignorePrefixes: [...only.ignorePrefixes],
+          },
+        };
+      }
+      return { mode: "multi", groups: rest };
+    });
+  };
+
+  const setTagFieldError = useCallback((key: string, msg?: string) => {
+    if (tagErrorsRef.current[key] === msg) return;
+    const next = { ...tagErrorsRef.current, [key]: msg };
+    if (!msg) delete next[key];
+    tagErrorsRef.current = next;
+    setTagErrors(next);
+  }, []);
+
+  const registerTagValidator = useCallback((key: string, fn: (() => boolean) | null) => {
+    if (fn) {
+      tagValidatorsRef.current.set(key, fn);
+    } else {
+      tagValidatorsRef.current.delete(key);
+    }
+  }, []);
+
+  const visibleTagKeys = useCallback((state: FormState): string[] => {
+    if (state.trigger !== "message") return [];
+    if (state.filterEditor.mode === "single") {
+      return ["single:contains", "single:prefixes", "single:ignorePrefixes"];
+    }
+    return state.filterEditor.groups.flatMap((g) => [
+      `${g.uid}:contains`,
+      `${g.uid}:prefixes`,
+      `${g.uid}:ignorePrefixes`,
+    ]);
+  }, []);
+
+  const collectVisibleTagErrorFieldKeys = useCallback(
+    (state: FormState): string[] => {
+      const keys = visibleTagKeys(state);
+      const invalid: string[] = [];
+      for (const key of keys) {
+        const validator = tagValidatorsRef.current.get(key);
+        const valid = validator ? validator() : true;
+        if (!valid || Boolean(tagErrorsRef.current[key])) {
+          invalid.push(`filter:${key}`);
+        }
+      }
+      return invalid;
+    },
+    [visibleTagKeys],
+  );
+
+  const activeVisibleTagErrorMessages = useMemo(() => {
+    const msgs: string[] = [];
+    for (const key of visibleTagKeys(s)) {
+      const msg = tagErrors[key];
+      if (msg) msgs.push(msg);
+    }
+    return msgs;
+  }, [s, tagErrors, visibleTagKeys]);
+
+  const focusFirstInvalidInRoot = useCallback((keys: string[]) => {
+    const form = formRootRef.current?.querySelector<HTMLFormElement>("form") ?? null;
+    if (form) focusFields(form, keys);
+  }, []);
+
+  const previewDraftSignature = useMemo(
+    () =>
+      JSON.stringify({
+        botID: s.botID.trim(),
+        sessionRules: normalizeSessionRules(s.sessionRules),
+        allow: s.allow,
+        deny: s.deny,
+        messageFilters: serializeMessageFilters(s.filterEditor),
+      }),
+    [s.botID, s.sessionRules, s.allow, s.deny, s.filterEditor],
+  );
+
+  const buildPreviewRequest = useCallback(
+    (lookbackHours: number): PreviewHistoryReq | null => {
+      const hasSessions = s.sessionRules.some((r) => Boolean(r.channelID));
+      const hasEmpty = filterEditorHasEmptyGroup(s.filterEditor);
+      const tagErrFieldKeys = collectVisibleTagErrorFieldKeys(s);
+      if (!hasSessions || hasEmpty || tagErrFieldKeys.length > 0) {
+        if (hasEmpty) setShowFilterErrors(true);
+        const errs: Partial<Record<FieldErrorKey, () => string>> = {};
+        if (!hasSessions) errs.sessionRules = () => automationsText.chooseAtLeastOneChannel;
+        if (hasEmpty) errs.messageFilters = () => automationsText.filterEmptyGroupFooterError;
+        setErrors((prev) => ({ ...prev, ...errs }));
+        focusFirstInvalidInRoot([...Object.keys(errs), ...tagErrFieldKeys]);
+        return null;
+      }
+      return {
+        ...(baselineTask?.id ? { automationID: baselineTask.id } : {}),
+        ...(s.botID.trim() ? { botID: s.botID.trim() } : {}),
+        trigger: "message",
+        sessionRules: normalizeSessionRules(s.sessionRules),
+        senders: { allow: s.allow, deny: s.deny },
+        messageFilters: serializeMessageFilters(s.filterEditor),
+        lookbackHours,
+      };
+    },
+    [
+      baselineTask?.id,
+      s,
+      collectVisibleTagErrorFieldKeys,
+      focusFirstInvalidInRoot,
+    ],
+  );
+
+  const handleOpenPreview = () => {
+    if (!buildPreviewRequest(168)) return;
+    setPreviewOpen(true);
   };
 
   const applyScenario = (scen: ScenarioStarter) => {
@@ -1530,11 +1807,15 @@ export function AutomationForm({
     }
     setInputProblems(schemaProblems);
     setErrors(found);
+    if (found.messageFilters) {
+      setShowFilterErrors(true);
+    }
     if (showMCPSection && mcpErrorsByServerID.size > 0) {
       setMcpValidationTriggered(true);
     }
-    if (Object.keys(found).length) {
-      focusFields(form, Object.keys(found), schemaProblems);
+    const tagErrFieldKeys = collectVisibleTagErrorFieldKeys(s);
+    if (Object.keys(found).length || tagErrFieldKeys.length > 0) {
+      focusFields(form, [...Object.keys(found), ...tagErrFieldKeys], schemaProblems);
       return;
     }
     if (showMCPSection && mcpErrorsByServerID.size > 0) {
@@ -1602,7 +1883,12 @@ export function AutomationForm({
         const scopePart = scopeCount
           ? formatMessage(automationsText.previewSessionsCount, { count: scopeCount })
           : automationsText.previewNoSessions;
-        const filterPart = s.mentionSelf ? automationsText.whenMentionOnly : automationsText.whenAllMessages;
+        const filterPart =
+          s.filterEditor.mode === "multi"
+            ? formatMessage(automationsText.filterSummaryMultiGroups, {
+                count: s.filterEditor.groups.length,
+              })
+            : filterTargetLabel(s.filterEditor.single.target);
         const deb = int(s.debounceSeconds);
         return [
           scopePart,
@@ -1644,13 +1930,27 @@ export function AutomationForm({
 
   const summarySentence = (() => {
     switch (s.trigger) {
-      case "message":
-        return formatMessage(automationsText.previewSentenceMessage, {
-          filter: s.mentionSelf ? automationsText.whenMentionOnly : automationsText.whenAllMessages,
-          actor: ownerDisplay,
-          action: actionSummary,
-          permTail,
-        });
+      case "message": {
+        if (s.filterEditor.mode === "multi") {
+          return formatMessage(automationsText.previewSentenceMessageMulti, {
+            actor: ownerDisplay,
+            action: actionSummary,
+            permTail,
+          });
+        }
+        const sf = s.filterEditor.single;
+        const hasText = sf.contains.length > 0 || sf.prefixes.length > 0 || sf.ignorePrefixes.length > 0;
+        const targetText = filterTargetLabel(sf.target);
+        return formatMessage(
+          hasText ? automationsText.previewSentenceMessageWithText : automationsText.previewSentenceMessage,
+          {
+            filter: targetText,
+            actor: ownerDisplay,
+            action: actionSummary,
+            permTail,
+          },
+        );
+      }
       case "cron":
         return formatMessage(automationsText.previewSentenceCron, {
           cron: triggerSummary,
@@ -1688,9 +1988,13 @@ export function AutomationForm({
     }
   })();
 
+  const hasEmptyFilterGroup = s.trigger === "message" && filterEditorHasEmptyGroup(s.filterEditor);
+  const hasVisibleTagError = activeVisibleTagErrorMessages.length > 0;
   const step1Done = Boolean(s.name.trim());
   const step2Done = (() => {
-    if (s.trigger === "message") return s.sessionRules.filter((r) => r.channelID).length > 0;
+    if (s.trigger === "message") {
+      return s.sessionRules.filter((r) => r.channelID).length > 0 && !hasEmptyFilterGroup && !hasVisibleTagError;
+    }
     if (s.trigger === "cron") return isValidFiveFieldCron(s.cron);
     if (s.trigger === "interval") {
       return (
@@ -1712,10 +2016,23 @@ export function AutomationForm({
   const [st1, st2, st3, st4] = computeStepStatuses([step1Done, step2Done, step3Done, true]);
 
   const footerSummary = (() => {
+    if (hasVisibleTagError) {
+      return { text: activeVisibleTagErrorMessages[0], isError: true };
+    }
+    if (showFilterErrors && hasEmptyFilterGroup) {
+      return { text: automationsText.filterEmptyGroupFooterError, isError: true };
+    }
     if (editing && !hasEditChanges) return { text: automationsText.noChangesYet, isError: false };
     if (!step1Done) return { text: automationsText.nameIsRequired, isError: true };
     if (!step2Done) {
-      if (s.trigger === "message") return { text: automationsText.chooseAtLeastOneChannel, isError: true };
+      if (s.trigger === "message") {
+        return {
+          text: hasEmptyFilterGroup
+            ? automationsText.filterEmptyGroupFooterError
+            : automationsText.chooseAtLeastOneChannel,
+          isError: true,
+        };
+      }
       if (s.trigger === "cron") return { text: automationsText.enterAFiveFieldSchedule, isError: true };
       if (s.trigger === "interval") return { text: automationsText.intervalInvalidError, isError: true };
       if (s.trigger === "once") return { text: automationsText.chooseARunTime, isError: true };
@@ -1749,7 +2066,7 @@ export function AutomationForm({
       : automationsText.previewTipCreateRunNow;
 
   return (
-    <>
+    <div ref={formRootRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <GuidedFormLayout
         ariaLabel={editing ? automationsText.guidedFormAriaEdit : automationsText.guidedFormAriaCreate}
         title={editing ? automationsText.guidedEditTitle : automationsText.guidedNewTitle}
@@ -1793,6 +2110,14 @@ export function AutomationForm({
                   <dt className="text-muted-foreground">{automationsText.previewFactTrigger}</dt>
                   <dd className="min-w-0 wrap-anywhere text-foreground">{triggerSummary}</dd>
                 </div>
+                {s.trigger === "message" && (
+                  <div className="grid grid-cols-[44px_minmax(0,1fr)] gap-2">
+                    <dt className="leading-5 text-muted-foreground">{automationsText.previewFactFilter}</dt>
+                    <dd className="grid min-w-0 gap-1.5">
+                      <MessageFilterBadges editorState={s.filterEditor} orInline showEmptyFallback />
+                    </dd>
+                  </div>
+                )}
                 <div className="grid grid-cols-[44px_minmax(0,1fr)] gap-2">
                   <dt className="text-muted-foreground">{automationsText.previewFactAction}</dt>
                   <dd className="min-w-0 truncate text-foreground">{actionSummary}</dd>
@@ -2044,20 +2369,282 @@ export function AutomationForm({
                   </div>
                 )}
 
-                <FormRow cols={2}>
-                  <Field label={automationsText.whenToTriggerLabel} fieldKey="mentionSelf">
+                {s.filterEditor.mode === "single" && (
+                  <Field
+                    label={automationsText.filterTargetLabel}
+                    fieldKey="filterMode"
+                    hint={filterTargetHint(s.filterEditor.single.target)}
+                  >
                     {() => (
-                      <SegmentedControl<"at" | "all">
-                        ariaLabel={automationsText.whenToTriggerLabel}
-                        value={s.mentionSelf ? "at" : "all"}
-                        onChange={(v) => set("mentionSelf", v === "at")}
+                      <SegmentedControl<SingleFilterTarget>
+                        ariaLabel={automationsText.filterTargetLabel}
+                        value={s.filterEditor.mode === "single" ? s.filterEditor.single.target : "all"}
+                        onChange={(v) => updateSingleFilter({ target: v })}
                         options={[
-                          { value: "at", label: automationsText.whenMentionOnly },
-                          { value: "all", label: automationsText.whenAllMessages },
+                          { value: "all", label: automationsText.filterTargetAll },
+                          { value: "at", label: automationsText.filterTargetAt },
+                          { value: "direct", label: automationsText.filterTargetDirect },
+                          { value: "either", label: automationsText.filterTargetEither },
+                          ...(s.filterEditor.mode === "single" && s.filterEditor.single.target === "at_and_direct"
+                            ? [{ value: "at_and_direct" as const, label: automationsText.filterTargetAtAndDirect }]
+                            : []),
                         ]}
                       />
                     )}
                   </Field>
+                )}
+
+                <div
+                  role="group"
+                  aria-label={
+                    s.filterEditor.mode === "multi"
+                      ? automationsText.filterSectionMultiTitle
+                      : automationsText.filterSectionSingleTitle
+                  }
+                  data-content-filters=""
+                  className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 border-t border-border-subtle pt-4"
+                >
+                  <h3 className="text-sm font-semibold text-foreground">
+                    {s.filterEditor.mode === "multi"
+                      ? automationsText.filterSectionMultiTitle
+                      : automationsText.filterSectionSingleTitle}
+                  </h3>
+
+                  {s.filterEditor.mode === "single" ? (
+                    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4">
+                      <Field
+                        label={automationsText.filterContainsLabel}
+                        fieldKey="filter:single:contains"
+                        hint={automationsText.filterContainsHint}
+                        error={tagErrors["single:contains"]}
+                      >
+                        {(p) => (
+                          <TagInput
+                            {...p}
+                            value={s.filterEditor.mode === "single" ? s.filterEditor.single.contains : []}
+                            onChange={(next) => updateSingleFilter({ contains: next })}
+                            placeholder={automationsText.filterContainsPlaceholder}
+                            ariaLabel={automationsText.filterContainsLabel}
+                            maxItems={20}
+                            maxRunes={128}
+                            onError={(msg) => setTagFieldError("single:contains", msg)}
+                            registerValidator={(fn) => registerTagValidator("single:contains", fn)}
+                          />
+                        )}
+                      </Field>
+                      <FormRow cols={2}>
+                        <Field
+                          label={automationsText.filterPrefixesLabel}
+                          fieldKey="filter:single:prefixes"
+                          hint={automationsText.filterPrefixesHint}
+                          error={tagErrors["single:prefixes"]}
+                        >
+                          {(p) => (
+                            <TagInput
+                              {...p}
+                              mono
+                              preserveTrailingSpace
+                              value={s.filterEditor.mode === "single" ? s.filterEditor.single.prefixes : []}
+                              onChange={(next) => updateSingleFilter({ prefixes: next })}
+                              placeholder={automationsText.filterPrefixesPlaceholder}
+                              ariaLabel={automationsText.filterPrefixesLabel}
+                              maxItems={10}
+                              maxRunes={64}
+                              onError={(msg) => setTagFieldError("single:prefixes", msg)}
+                              registerValidator={(fn) => registerTagValidator("single:prefixes", fn)}
+                            />
+                          )}
+                        </Field>
+                        <Field
+                          label={automationsText.filterIgnorePrefixesLabel}
+                          fieldKey="filter:single:ignorePrefixes"
+                          hint={automationsText.filterIgnorePrefixesHint}
+                          error={tagErrors["single:ignorePrefixes"]}
+                        >
+                          {(p) => (
+                            <TagInput
+                              {...p}
+                              mono
+                              preserveTrailingSpace
+                              value={s.filterEditor.mode === "single" ? s.filterEditor.single.ignorePrefixes : []}
+                              onChange={(next) => updateSingleFilter({ ignorePrefixes: next })}
+                              placeholder={automationsText.filterIgnorePrefixesPlaceholder}
+                              ariaLabel={automationsText.filterIgnorePrefixesLabel}
+                              maxItems={10}
+                              maxRunes={64}
+                              onError={(msg) => setTagFieldError("single:ignorePrefixes", msg)}
+                              registerValidator={(fn) => registerTagValidator("single:ignorePrefixes", fn)}
+                            />
+                          )}
+                        </Field>
+                      </FormRow>
+                    </div>
+                  ) : (
+                    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2.5">
+                      {s.filterEditor.groups.map((group, idx) => {
+                        const groupEmpty = isFilterGroupEmpty(group);
+                        const groupInvalid = showFilterErrors && groupEmpty;
+                        return (
+                          <div key={group.uid} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2.5">
+                            {idx > 0 && (
+                              <div
+                                aria-hidden="true"
+                                className="flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border-subtle after:h-px after:flex-1 after:bg-border-subtle"
+                              >
+                                {automationsText.filterOrDivider}
+                              </div>
+                            )}
+                            <section
+                              data-filter-group=""
+                              data-field={groupEmpty ? "messageFilters" : undefined}
+                              aria-label={formatMessage(automationsText.filterGroupTitle, { index: idx + 1 })}
+                              className={cn(
+                                "grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 rounded-card border bg-card/50 p-3.5",
+                                groupInvalid && "border-destructive",
+                              )}
+                            >
+                              <div className="flex min-h-7 items-center gap-2">
+                                <h4 className="text-xs font-semibold text-foreground">
+                                  {formatMessage(automationsText.filterGroupTitle, { index: idx + 1 })}
+                                </h4>
+                                <span className="min-w-0 truncate text-xs text-muted-foreground">
+                                  {automationsText.filterGroupAndNote}
+                                </span>
+                                <span className="flex-1" />
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label={formatMessage(automationsText.filterRemoveGroupAria, {
+                                    index: idx + 1,
+                                  })}
+                                  title={formatMessage(automationsText.filterRemoveGroupAria, {
+                                    index: idx + 1,
+                                  })}
+                                  onClick={() => removeOrFilterGroup(group.uid)}
+                                  className="text-muted-foreground hover:text-foreground"
+                                >
+                                  <Trash2 className="size-3.5" aria-hidden />
+                                </Button>
+                              </div>
+
+                              <Field
+                                label={automationsText.filterTargetLabel}
+                                hint={filterTargetHint(group.target)}
+                              >
+                                {() => (
+                                  <SegmentedControl<GroupFilterTarget>
+                                    ariaLabel={automationsText.filterTargetLabel}
+                                    value={group.target}
+                                    onChange={(v) => updateGroupFilter(group.uid, { target: v })}
+                                    options={[
+                                      { value: "all", label: automationsText.filterTargetAll },
+                                      { value: "at", label: automationsText.filterTargetAt },
+                                      { value: "direct", label: automationsText.filterTargetDirect },
+                                      ...(group.target === "at_and_direct"
+                                        ? [{ value: "at_and_direct" as const, label: automationsText.filterTargetAtAndDirect }]
+                                        : []),
+                                    ]}
+                                  />
+                                )}
+                              </Field>
+
+                              <Field
+                                label={automationsText.filterContainsLabel}
+                                fieldKey={`filter:${group.uid}:contains`}
+                                hint={automationsText.filterContainsHint}
+                                error={tagErrors[`${group.uid}:contains`]}
+                              >
+                                {(p) => (
+                                  <TagInput
+                                    {...p}
+                                    value={group.contains}
+                                    onChange={(next) => updateGroupFilter(group.uid, { contains: next })}
+                                    placeholder={automationsText.filterContainsPlaceholder}
+                                    ariaLabel={automationsText.filterContainsLabel}
+                                    maxItems={20}
+                                    maxRunes={128}
+                                    onError={(msg) => setTagFieldError(`${group.uid}:contains`, msg)}
+                                    registerValidator={(fn) => registerTagValidator(`${group.uid}:contains`, fn)}
+                                  />
+                                )}
+                              </Field>
+
+                              <FormRow cols={2}>
+                                <Field
+                                  label={automationsText.filterPrefixesLabel}
+                                  fieldKey={`filter:${group.uid}:prefixes`}
+                                  hint={automationsText.filterPrefixesHint}
+                                  error={tagErrors[`${group.uid}:prefixes`]}
+                                >
+                                  {(p) => (
+                                    <TagInput
+                                      {...p}
+                                      mono
+                                      preserveTrailingSpace
+                                      value={group.prefixes}
+                                      onChange={(next) => updateGroupFilter(group.uid, { prefixes: next })}
+                                      placeholder={automationsText.filterPrefixesPlaceholder}
+                                      ariaLabel={automationsText.filterPrefixesLabel}
+                                      maxItems={10}
+                                      maxRunes={64}
+                                      onError={(msg) => setTagFieldError(`${group.uid}:prefixes`, msg)}
+                                      registerValidator={(fn) => registerTagValidator(`${group.uid}:prefixes`, fn)}
+                                    />
+                                  )}
+                                </Field>
+                                <Field
+                                  label={automationsText.filterIgnorePrefixesLabel}
+                                  fieldKey={`filter:${group.uid}:ignorePrefixes`}
+                                  hint={automationsText.filterIgnorePrefixesHint}
+                                  error={tagErrors[`${group.uid}:ignorePrefixes`]}
+                                >
+                                  {(p) => (
+                                    <TagInput
+                                      {...p}
+                                      mono
+                                      preserveTrailingSpace
+                                      value={group.ignorePrefixes}
+                                      onChange={(next) => updateGroupFilter(group.uid, { ignorePrefixes: next })}
+                                      placeholder={automationsText.filterIgnorePrefixesPlaceholder}
+                                      ariaLabel={automationsText.filterIgnorePrefixesLabel}
+                                      maxItems={10}
+                                      maxRunes={64}
+                                      onError={(msg) => setTagFieldError(`${group.uid}:ignorePrefixes`, msg)}
+                                      registerValidator={(fn) => registerTagValidator(`${group.uid}:ignorePrefixes`, fn)}
+                                    />
+                                  )}
+                                </Field>
+                              </FormRow>
+
+                              {groupInvalid && (
+                                <p role="alert" className="text-xs text-destructive">
+                                  {automationsText.filterEmptyGroupError}
+                                </p>
+                              )}
+                            </section>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={s.filterEditor.mode === "multi" && s.filterEditor.groups.length >= 20}
+                      onClick={addOrFilterGroup}
+                    >
+                      <Plus className="size-3.5" aria-hidden />
+                      {automationsText.filterAddOrGroup}
+                    </Button>
+                    <span className="text-xs text-muted-foreground">{automationsText.filterOrHint}</span>
+                  </div>
+                </div>
+
+                <div className="border-t border-border-subtle pt-4">
                   <Field
                     label={automationsText.debounceSeconds}
                     fieldKey="debounceSeconds"
@@ -2070,12 +2657,30 @@ export function AutomationForm({
                         type="number"
                         min={0}
                         inputMode="numeric"
+                        className="max-w-[240px]"
                         value={s.debounceSeconds}
                         onChange={(e) => set("debounceSeconds", e.target.value)}
                       />
                     )}
                   </Field>
-                </FormRow>
+                </div>
+
+                {!isPluginManaged && (
+                  <div
+                    data-preview-history=""
+                    className="grid justify-items-start border-t border-border-subtle pt-4"
+                  >
+                    <Button
+                      ref={previewBtnRef}
+                      type="button"
+                      variant="outline"
+                      onClick={handleOpenPreview}
+                    >
+                      <ScanSearch className="size-3.5" aria-hidden />
+                      {automationsText.previewHistoryBtn}
+                    </Button>
+                  </div>
+                )}
               </>
             )}
 
@@ -2948,6 +3553,19 @@ export function AutomationForm({
         )}
       </GuidedFormLayout>
 
+      {s.trigger === "message" && !isPluginManaged && (
+        <HistoryPreviewDrawer
+          open={previewOpen}
+          ruleName={s.name.trim() || automationsText.previewUnnamed}
+          botName={boundBot?.name}
+          isEdit={editing}
+          draftSignature={previewDraftSignature}
+          buildRequest={buildPreviewRequest}
+          onClose={() => setPreviewOpen(false)}
+          returnFocusRef={previewBtnRef}
+        />
+      )}
+
       {picking && (
         <EntityPicker
           onClose={() => setPicking(undefined)}
@@ -2957,6 +3575,6 @@ export function AutomationForm({
           }}
         />
       )}
-    </>
+    </div>
   );
 }

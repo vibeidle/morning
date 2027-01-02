@@ -345,9 +345,12 @@ type ContinueRunInput struct {
 type MessageInput struct {
 	// Installed freezes only host-admitted installed-function work.
 	Installed *PluginInvocation `json:"installed,omitempty"`
-	// SenderIdentityURI and MatchedTriggers are host-resolved admission facts.
+	// SenderIdentityURI, MatchedTriggers, and MatchedPrefix are host-resolved admission facts.
+	// MatchedPrefix is the longest configured prefix string that matched (case-insensitively after trimming
+	// leading whitespace); scripts must not blindly slice Content by len(MatchedPrefix).
 	SenderIdentityURI string `json:"senderIdentityURI,omitempty"`
 	MatchedTriggers   []int  `json:"matchedTriggers,omitempty"`
+	MatchedPrefix     string `json:"matchedPrefix,omitempty"`
 	// ID is the original message identity.
 	ID string `json:"id"`
 
@@ -446,9 +449,25 @@ type SenderSelection struct {
 	Deny  []string `json:"deny"`
 }
 
+// DirectState represents the resolved direct-chat classification of a session.
+type DirectState uint8
+
+const (
+	DirectStateUnresolved DirectState = iota
+	DirectStateDirect
+	DirectStateNotDirect
+)
+
 // MessageFilter is one AND entry; entries combine with OR and grant no authority.
 type MessageFilter struct {
-	MentionSelf bool `json:"mentionSelf"`
+	// Stage 1 (metadata, evaluated without reading upstream message body)
+	MentionSelf bool `json:"mentionSelf,omitempty"`
+	DirectOnly  bool `json:"directOnly,omitempty"`
+
+	// Stage 2 (content, evaluated after GetMessage and before queueing/run creation)
+	Contains       []string `json:"contains,omitempty"`
+	Prefixes       []string `json:"prefixes,omitempty"`
+	IgnorePrefixes []string `json:"ignorePrefixes,omitempty"`
 }
 
 // RunOrigin records an execution's launch source, frozen into RunConfig at acceptance.

@@ -81,6 +81,7 @@ type Service struct {
 	outbox         OutboxService
 	pendingActions PendingActionService
 	attention      AttentionService
+	notifications  NotificationService
 	events         EventService
 	eventsHub      EventsHubService
 	callTimeout    time.Duration
@@ -103,6 +104,7 @@ type Deps struct {
 	Outbox         OutboxService
 	PendingActions PendingActionService
 	Attention      AttentionService
+	Notifications  NotificationService
 	Events         EventService
 	EventsHub      EventsHubService
 	Files          FileService
@@ -178,6 +180,7 @@ func New(deps Deps) (*Service, error) {
 		outbox:         deps.Outbox,
 		pendingActions: deps.PendingActions,
 		attention:      deps.Attention,
+		notifications:  deps.Notifications,
 		events:         deps.Events,
 		eventsHub:      deps.EventsHub,
 		network:        deps.LANSharing,

@@ -2,6 +2,7 @@
 package task
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	stderrors "errors"
@@ -35,6 +36,7 @@ type Accounts interface {
 // Channels supplies current source history without implicitly enabling message archiving.
 type Channels interface {
 	GetMessage(context.Context, base.ChannelID, string, string) (model.Message, error)
+	GetSessionReadOnly(context.Context, base.ChannelID, string) (model.Session, bool, error)
 	ListSessions(context.Context, base.ChannelID, string, string, string, int) (model.SessionPage, error)
 	ListMessages(context.Context, base.ChannelID, model.MessageQuery) (model.MessagePage, error)
 	Tools(context.Context, base.ChannelID) ([]model.ChannelTool, bool, string, error)
@@ -425,7 +427,7 @@ func (s *Service) Upsert(ctx context.Context, subject string, changes model.Auto
 	if _, ok := fields["action"]; ok {
 		fields["action"] = row.Action
 	}
-	if _, ok := fields["message_filters"]; ok {
+	if _, ok := fields["message_filters"]; ok || !bytes.Equal(bytes.TrimSpace(existing.MessageFilters.Bytes()), bytes.TrimSpace(row.MessageFilters.Bytes())) {
 		fields["message_filters"] = row.MessageFilters
 	}
 	if _, ok := fields["permission_mode"]; ok {
@@ -548,7 +550,7 @@ func (s *Service) Update(ctx context.Context, subject string, id base.TaskID, ch
 	if _, ok := fields["action"]; ok {
 		fields["action"] = row.Action
 	}
-	if _, ok := fields["message_filters"]; ok {
+	if _, ok := fields["message_filters"]; ok || !bytes.Equal(bytes.TrimSpace(original.MessageFilters.Bytes()), bytes.TrimSpace(row.MessageFilters.Bytes())) {
 		fields["message_filters"] = row.MessageFilters
 	}
 	if _, ok := fields["permission_mode"]; ok {
@@ -1408,7 +1410,11 @@ func (s *Service) validateMessageOptions(ctx context.Context, row *model.Automat
 	if row.Trigger != "message" && len(filters) > 0 {
 		return errors.ErrInvalidArgument.New("Message filters require a message trigger")
 	}
-	row.MessageFilters, err = sqltype.EncodeJSON(filters)
+	normalized, err := model.NormalizeMessageFilters(filters)
+	if err != nil {
+		return err
+	}
+	row.MessageFilters, err = sqltype.EncodeJSON(normalized)
 	return err
 }
 

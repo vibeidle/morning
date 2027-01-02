@@ -33,7 +33,7 @@ morning decodes `plugin.json` strictly (`RejectUnknownMembers` / `additionalProp
 | `engines` | No | `{ "morning": ">=MAJOR.MINOR.PATCH" }` | Minimum compatible morning release version. Checked before strict schema validation so newer manifest fields produce actionable upgrade guidance on older hosts. |
 | `visibility` | No | `"admin"` \| `"all"` | Controls non-admin access (`"all"` includes all authenticated principals with channel or `libraryRead` access, excluding anonymous callers and instance links; see derivation rules below). |
 | `docs` | No | `string[]` | Package-relative UTF-8 doc files. Root `README.md`, `CHANGELOG.md`, and up to 8 localized `README.<locale>.md` files (with ISO-639-1 primary language subtags) are automatically recognized even when omitted from `docs`. |
-| `permissions` | No | `string[]` (default `[]`) | Atomic permissions from the 11-item table below (no duplicates). |
+| `permissions` | No | `string[]` (default `[]`) | Atomic permissions from the 12-item table below (no duplicates). |
 | `config` | No | JSON object | Default configuration values; validated against `configSchema` (ignoring top-level `required`). |
 | `configSchema` | No | JSON Schema object | Drives the admin configuration form. Supports top-level `"writeOnly": true` secrets and semantic pickers (`"format": "morning-table"` / `"morning-channel"`). |
 | `tools` / `skills` / `hooks` / `automation` / `templates` / `ui` | At least one | Contribution objects/arrays | Every plugin must declare at least one contribution. |
@@ -52,7 +52,7 @@ Bundle size limit: `32 MiB` total across `plugin.json` and all non-ignored packa
 
 ## 2. Permissions, Visibility, and Risk Level
 
-### Atomic Permissions (11 Items)
+### Atomic Permissions (12 Items)
 
 All plugin backend execution (`tools`, `ui.server`, `hooks`, and `automation.rules`) enters through a unified permission guard. Permission denials return a structured `Deny` error so JavaScript callers can `try`/`catch` and Agents can recover without crashing the run.
 
@@ -66,6 +66,7 @@ All plugin backend execution (`tools`, `ui.server`, `hooks`, and `automation.rul
 | `people.write` | Write `identity.*`, `person.*` | `people.read` | Requires admin principal. |
 | `events.read` | `morning.events.list(...)` and non-message `event`-triggered rules | — | Channel-scoped events also require `channels.read`. |
 | `events.write` | `morning.events.emit(name, data)` | `events.read` | Emits `plugin.<pkg>.<name>` only. |
+| `notify` | `morning.notify.send(input)` | — | Rate-limited (10/min), 5m dedup under `custom:plugin.<pkg>:` namespace, forbidden inside hooks. |
 | `net` | `morning.http.fetch(url, options?)` | — | Available only inside plugin code, never in ad-hoc `execute` scripts. |
 | `llm` | `morning.llm.generate`, `morning.agent.run`, `bot.ask`, `analyze.*`, plugin `kind: "agent"` rules | — | Admin only (`analyze.*` also requires `channels.read`, and `library.write` when writing tables). |
 | `exec` | `morning.exec.{start,wait,kill,list,startService,stopService,listServices}` | — | Admin only; capability approval pins the full package `execBundleDigest`. |
@@ -116,6 +117,7 @@ Mirrors morning's Automations module 1:1:
   - `soul` points to a package-relative `.md` file (≤ `32 KiB`, may reference `/<pkg>.<skillID>`). Synced read-only into `bots.soul`; plugins never declare `model`—users assign and keep their own model override in **Automations → Bots** across upgrades and rollbacks.
 - `rules[]`: `{ key, name, bot?, trigger, cron?, intervalSeconds?, events?, sessionRules?, messageFilters?, debounceSeconds?, recentMessages?, permissionMode?, coalesce?, action }`
   - `trigger`: `"manual"` | `"cron"` (5-field) | `"interval"` | `"message"` (requires `channels.read`) | `"event"` (requires `events.read`; non-`plugin.*` events also require `channels.read`).
+  - `messageFilters`: optional array (up to 20 groups; OR across items, AND within each item; empty array or legacy `[{}]` matches all messages). Each item supports Stage 1 metadata fields (`mentionSelf?: boolean`, `directOnly?: boolean`) and Stage 2 zero-LLM content fields (`contains?: string[]` up to 20×128 chars, case-insensitive substring; `prefixes?: string[]` and `ignorePrefixes?: string[]` up to 10×64 chars each, leading-space trimmed, trailing space preserved for word boundaries such as `"/ask "`, longest matched prefix by lowercased character count is exposed as `matchedPrefix` on the message input; `matchedPrefix` is the configured prefix string and message bodies may contain leading whitespace or differing case, so scripts must not slice content directly by `matchedPrefix` byte length). Blank terms inside string arrays are rejected. Backward-compatible additive extension of Manifest v1.
   - `action.kind`:
     - `"tool"`: `{ kind: "tool", tool: "<shortToolName>", input?: { ... } }`. `input` supports symbolic references `{"$template": "items.data"}` and `{"$config": "key"}` (non-`writeOnly` keys only).
     - `"script"`: `{ kind: "script", script: "rules/run.js" }`. Package-relative `.js`/`.ts` file exporting a `default` function (no inline code).
@@ -401,7 +403,7 @@ export { prepareChannel as "channel-prepare" };
 
 ## 5. Backend Runtime Primitives
 
-These three host primitives are exposed on global `morning.*` **only inside installed or built-in plugin code** (`tools`, `ui.server`, `hooks`, and plugin `script` rules). Ad-hoc `execute` scripts receive a permission denial.
+These host primitives are exposed on global `morning.*` **only inside installed or built-in plugin code** (`tools`, `ui.server`, `hooks`, and plugin `script` rules; `morning.notify.send` is additionally available in administrator-owned automation scripts). Ad-hoc `execute` scripts receive a permission denial.
 
 ### 5.1 `morning.http.fetch(url, options?)`
 
@@ -484,6 +486,38 @@ These three host primitives are exposed on global `morning.*` **only inside inst
   - Normal morning shutdown stops managed service processes while preserving `desired_state = "running"` so services resume automatically on the next startup. Disabling a plugin sets `desired_state = "stopped"`; uninstalling removes all service records.
   - Approved upgrades, version switches, and `autoApprove` updates refresh `approved_digest` in the same transaction and automatically resume services with `desired_state = "running"`; failed updates that roll back restore previously running services. Unapproved on-disk changes stop running services and mark `digestMismatch: true` until an administrator approves the new digest.
   - **Security boundary**: `approved_digest` pins the plugin package bundle itself (`plugin.json` and package files). It does **not** hash or verify external standalone executables referenced by `argv`.
+
+### 5.5 `morning.notify.send(input)`
+
+- **Permission & caller scope**: Requires the `notify` permission (and a writable context) inside installed or built-in plugin code, or execution inside an administrator-owned automation script. **Forbidden** inside hooks (`agent.prepare`, `tool.before`, `tool.after`, `message.before_send`) and ad-hoc `execute` scripts.
+- **Signature** (strict JSON object; unknown fields are rejected):
+
+  ```ts
+  const res = morning.notify.send({
+    title: string,                                // required, sanitized & truncated to 120 runes
+    summary?: string,                             // optional, sanitized & truncated to 300 runes
+    dedupKey?: string,                            // optional key suffix for 5m deduplication
+    link?: string,                                // optional relative in-app path starting with "/" (max 512 runes)
+    severity?: "info" | "warning" | "error",      // optional
+  });
+  ```
+
+- **Return shape**:
+
+  ```json
+  {
+    "sent": true,
+    "deduped": false,
+    "dedupKey": "custom:plugin.my-plugin:sla-1",
+    "dispatched": 1
+  }
+  ```
+
+  - `deduped`, `dedupKey`, and `dispatched` are omitted when empty/zero/false. When deduplicated within the 5-minute window, returns `{ sent: false, deduped: true, dedupKey }`.
+- **Rate limit, deduplication & dispatch**:
+  - **Rate limit**: Up to `10` calls per minute per caller (`ErrResourceExhausted` when exceeded).
+  - **Deduplication**: Explicit `dedupKey` values are scoped under `custom:plugin.<pkg>:` (or `custom:automation.<id>:` for admin automation scripts) and deduplicated for `5` minutes.
+  - **Dispatch**: Publishes a `system.custom_notification` event and delivers to configured Desktop app and IM consumers that have **Plugins & scripts** (`custom`) enabled, as well as any Webhook subscribed to `system.custom_notification`. Does not create operational alert rows.
 
 ## 6. Local Development, Auto-Management, and Detach/Fork Boundaries
 

@@ -60,6 +60,7 @@ var hostBackendRuntimePrimitives = []string{
 	"morning.kv.delete",
 	"morning.events.emit",
 	"morning.events.list",
+	"morning.notify.send",
 	"morning.llm.generate",
 	"morning.agent.run",
 	"morning.exec.start",

@@ -306,6 +306,7 @@ type AutomationService interface {
 	SessionStates(context.Context, base.ChannelID, string) ([]model.AutomationSessionState, error)
 	Start(context.Context, string, base.TaskID) (workflowmodel.Run, error)
 	Trial(context.Context, string, base.TaskID, model.TrialInput) (model.TrialResult, error)
+	PreviewHistory(context.Context, string, model.AutomationHistoryPreviewInput) (model.AutomationHistoryPreviewResult, error)
 	ContinueRun(context.Context, string, model.RunOrigin, base.RunID, model.ContinueRunInput) (workflowmodel.Run, error)
 	DetachBot(context.Context, string, base.BotID) (model.PluginBotDetachResult, error)
 	DetachAutomation(context.Context, string, base.TaskID) (model.PluginAutomationDetachResult, error)

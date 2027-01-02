@@ -34,6 +34,12 @@ const (
 	SettingFileCleanupFailedDays = "fileCleanupFailedDays"
 	// SettingPluginSettings stores instance-wide plugin preferences JSON.
 	SettingPluginSettings = "plugin.settings"
+	// SettingNotificationsConfig stores desktop and IM notification consumer configuration JSON.
+	SettingNotificationsConfig = "notifications.config"
+	// SettingNotificationsAlertConfig stores built-in alert condition configuration JSON.
+	SettingNotificationsAlertConfig = "notifications.alert_config"
+	// SettingNotificationsClearWatermarks stores cleared automation failure watermarks JSON.
+	SettingNotificationsClearWatermarks = "notifications.clear_watermarks"
 	// PluginReplacementNative is the explicit replacementOrder sentinel selecting the native Morning page.
 	PluginReplacementNative = "$native"
 )

@@ -30,6 +30,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 
 	"github.com/vibeidle/morning/internal/desktop/locales"
+	"github.com/vibeidle/morning/internal/morning/model"
 )
 
 type WebBridge struct {
@@ -59,6 +60,8 @@ type WebBridge struct {
 	requestRestart       func()
 	themeSource          func() mygo.ThemeSource
 	setThemeSource       func(mygo.ThemeSource) error
+	testNotify           func(context.Context, string, string, bool) error
+	testTracker          *desktopTestTracker
 	updates              *desktopUpdateController
 }
 
@@ -1024,6 +1027,31 @@ func (b *WebBridge) setThemeForCaller(mode string) error {
 		return fmt.Errorf("theme persistence is unavailable")
 	}
 	return b.setThemeSource(source)
+}
+
+// TestNotification sends a native desktop test notification and reports real OS permission denials.
+func (b *WebBridge) TestNotification(ctx context.Context, title, body string, silent bool) (DesktopNotificationTestResult, error) {
+	if _, _, err := webUploadCaller(ctx); err != nil {
+		return DesktopNotificationTestResult{}, fmt.Errorf("not a trusted Web window")
+	}
+	if b.testTracker != nil {
+		b.testTracker.mark(time.Now())
+	}
+	notifyFn := b.testNotify
+	if notifyFn == nil {
+		notifyFn = func(ctx context.Context, title, body string, silent bool) error {
+			return showMygoNotification(ctx, model.NotificationEventPayload{
+				ID:      "morning:desktop-test",
+				Title:   title,
+				Summary: body,
+				Silent:  silent,
+			}, nil)
+		}
+	}
+	showCtx, cancel := context.WithTimeout(ctx, desktopNotificationShowBudget)
+	defer cancel()
+	err := notifyFn(showCtx, title, body, silent)
+	return classifyDesktopNotificationError(err), nil
 }
 
 type WebResponse struct {

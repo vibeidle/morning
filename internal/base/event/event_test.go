@@ -49,6 +49,11 @@ func TestReservedSystemEvents(t *testing.T) {
 		ViewKVChanged,
 		EventOutcomeUpdated,
 		WebhookTest,
+		SystemAlert,
+		SystemAttentionReminder,
+		SystemCustomNotification,
+		SystemNotificationDesktop,
+		SystemNotificationHealth,
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("ReservedSystemEvents() = %v, want %v", got, want)

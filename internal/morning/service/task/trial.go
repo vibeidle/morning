@@ -91,7 +91,7 @@ func (s *Service) Trial(ctx context.Context, subject string, id base.TaskID, in 
 			_ = s.identifySender(ctx, &msg)
 			evalRow := row
 			evalRow.Enabled = true
-			ok, mErr := matchesWithTargets(evalRow, &msg, s.labelLookup(), s.sessionTargets)
+			ok, missReason, mErr := matchesWithTargets(evalRow, &msg, s.labelLookup(), s.sessionTargets)
 			if mErr != nil {
 				return result, mErr
 			}
@@ -99,6 +99,11 @@ func (s *Service) Trial(ctx context.Context, subject string, id base.TaskID, in 
 			trigMsg = &msg
 			sampleSession = &model.SessionRef{ChannelID: msg.ChannelID, SessionID: msg.SessionID}
 			detail := fmt.Sprintf("Synthetic message on %s/%s matched=%v (effectiveEnabled=%v)", msg.ChannelID, msg.SessionID, matched, effective)
+			if !matched && missReason != "" {
+				detail += "; reason: " + missReason
+			} else if matched && msg.MatchedPrefix != "" {
+				detail += fmt.Sprintf("; matchedPrefix=%q", msg.MatchedPrefix)
+			}
 			result.Steps = append(result.Steps, model.TrialDecisionStep{Step: "rule_match", Passed: matched, Detail: detail})
 		} else {
 			result.Steps = append(result.Steps, model.TrialDecisionStep{

@@ -226,7 +226,7 @@ func (r CreateAutomationReq) changes() model.AutomationChanges {
 	if r.MessageFilters != nil {
 		filters := make([]model.MessageFilter, 0, len(*r.MessageFilters))
 		for _, f := range *r.MessageFilters {
-			filters = append(filters, model.MessageFilter(f))
+			filters = append(filters, f.domain())
 		}
 		c.MessageFilters = &filters
 	}
@@ -264,7 +264,7 @@ func (r UpdateAutomationReq) changes() model.AutomationChanges {
 	if r.MessageFilters != nil {
 		filters := make([]model.MessageFilter, 0, len(*r.MessageFilters))
 		for _, f := range *r.MessageFilters {
-			filters = append(filters, model.MessageFilter(f))
+			filters = append(filters, f.domain())
 		}
 		c.MessageFilters = &filters
 	}
@@ -383,9 +383,26 @@ func automationResp(v model.Automation) (AutomationResp, error) {
 
 // MessageFilterReq is a positive trigger condition, with OR across list items and AND across fields.
 type MessageFilterReq struct {
-
 	// MentionSelf requires a mention of the current account when true; false imposes no restriction.
-	MentionSelf bool `json:"mentionSelf"`
+	MentionSelf bool `json:"mentionSelf,omitempty"`
+	// DirectOnly restricts matching to confirmed direct chats (GroupID empty, ContactID non-empty).
+	DirectOnly bool `json:"directOnly,omitempty"`
+	// Contains matches when message body contains any term (case-insensitive substring, up to 20 terms x 128 chars).
+	Contains []string `json:"contains,omitempty"`
+	// Prefixes matches when message body (ignoring leading whitespace) starts with any prefix (case-insensitive, trailing spaces preserved, up to 10 x 64 chars).
+	Prefixes []string `json:"prefixes,omitempty"`
+	// IgnorePrefixes excludes messages starting with any prefix (ignoring leading whitespace, case-insensitive, up to 10 x 64 chars).
+	IgnorePrefixes []string `json:"ignorePrefixes,omitempty"`
+}
+
+func (f MessageFilterReq) domain() model.MessageFilter {
+	return model.MessageFilter{
+		MentionSelf:    f.MentionSelf,
+		DirectOnly:     f.DirectOnly,
+		Contains:       f.Contains,
+		Prefixes:       f.Prefixes,
+		IgnorePrefixes: f.IgnorePrefixes,
+	}
 }
 
 // AutomationAction selects a script, an agent, or an installed plugin tool action.
@@ -609,5 +626,199 @@ func automationTrialResp(v model.TrialResult) AutomationTrialResp {
 		Summary:         v.Summary,
 		ProposedReplies: replies,
 		ProposedActions: actions,
+	}
+}
+
+// PreviewAutomationHistoryReq carries draft matching criteria for POST /api/v1/automations/preview-history.
+type PreviewAutomationHistoryReq struct {
+	AutomationID   string             `json:"automationID,omitempty"`
+	BotID          string             `json:"botID,omitempty"`
+	Trigger        string             `json:"trigger" binding:"required" enums:"message"`
+	SessionRules   []SessionRule      `json:"sessionRules" binding:"required"`
+	Senders        *AutomationSenders `json:"senders,omitempty"`
+	MessageFilters []MessageFilterReq `json:"messageFilters"`
+	LookbackHours  int                `json:"lookbackHours,omitempty" minimum:"1" maximum:"168"`
+	ScanLimit      int                `json:"scanLimit,omitempty" minimum:"1" maximum:"1000"`
+}
+
+func (r PreviewAutomationHistoryReq) domain() model.AutomationHistoryPreviewInput {
+	rules := make([]model.SessionRules, 0, len(r.SessionRules))
+	for _, sr := range r.SessionRules {
+		rules = append(rules, model.SessionRules{
+			ChannelID:  base.ChannelID(sr.ChannelID),
+			SessionIDs: sr.SessionIDs,
+			Labels:     sr.Labels,
+			Self:       sr.Self,
+		})
+	}
+	var senders model.SenderSelection
+	if s := r.Senders.value(); s != nil {
+		senders = *s
+	}
+	filters := make([]model.MessageFilter, 0, len(r.MessageFilters))
+	for _, f := range r.MessageFilters {
+		filters = append(filters, f.domain())
+	}
+	return model.AutomationHistoryPreviewInput{
+		AutomationID:   base.TaskID(r.AutomationID),
+		BotID:          base.BotID(r.BotID),
+		Trigger:        r.Trigger,
+		SessionRules:   rules,
+		Senders:        senders,
+		MessageFilters: filters,
+		LookbackHours:  r.LookbackHours,
+		ScanLimit:      r.ScanLimit,
+	}
+}
+
+// PreviewAutomationHistoryCountsResp summarizes aggregate baseline vs proposed metadata hit counts.
+type PreviewAutomationHistoryCountsResp struct {
+	Baseline   int `json:"baseline" binding:"required"`
+	Proposed   int `json:"proposed" binding:"required"`
+	Added      int `json:"added" binding:"required"`
+	Removed    int `json:"removed" binding:"required"`
+	Unchanged  int `json:"unchanged" binding:"required"`
+	Overlapped int `json:"overlapped" binding:"required"`
+}
+
+// PreviewAutomationHistorySessionResp summarizes impact for a single (channelID, sessionID) pair.
+type PreviewAutomationHistorySessionResp struct {
+	ChannelID        string `json:"channelID" binding:"required"`
+	ChannelName      string `json:"channelName" binding:"required"`
+	SessionID        string `json:"sessionID" binding:"required"`
+	SessionName      string `json:"sessionName" binding:"required"`
+	Baseline         int    `json:"baseline" binding:"required"`
+	Proposed         int    `json:"proposed" binding:"required"`
+	Added            int    `json:"added" binding:"required"`
+	Removed          int    `json:"removed" binding:"required"`
+	Overlapped       int    `json:"overlapped" binding:"required"`
+	DirectUnresolved bool   `json:"directUnresolved" binding:"required"`
+}
+
+// PreviewAutomationHistoryRefResp identifies an overlapping enabled Automation.
+type PreviewAutomationHistoryRefResp struct {
+	ID   string `json:"id" binding:"required"`
+	Name string `json:"name" binding:"required"`
+}
+
+// PreviewAutomationHistorySampleResp holds metadata (never message bodies) for one representative event sample.
+type PreviewAutomationHistorySampleResp struct {
+	Sequence               int64                             `json:"sequence" binding:"required"`
+	EventID                string                            `json:"eventID" binding:"required"`
+	MessageID              string                            `json:"messageID" binding:"required"`
+	Time                   time.Time                         `json:"time" binding:"required" format:"date-time"`
+	ChannelID              string                            `json:"channelID" binding:"required"`
+	ChannelName            string                            `json:"channelName" binding:"required"`
+	SessionID              string                            `json:"sessionID" binding:"required"`
+	SessionName            string                            `json:"sessionName" binding:"required"`
+	SenderID               string                            `json:"senderID" binding:"required"`
+	SenderName             string                            `json:"senderName" binding:"required"`
+	IsSelf                 bool                              `json:"isSelf" binding:"required"`
+	IsMentionSelf          bool                              `json:"isMentionSelf" binding:"required"`
+	OverlappingAutomations []PreviewAutomationHistoryRefResp `json:"overlappingAutomations" binding:"required"`
+}
+
+// PreviewAutomationHistorySamplesResp groups bounded representative samples by impact category.
+type PreviewAutomationHistorySamplesResp struct {
+	Added      []PreviewAutomationHistorySampleResp `json:"added" binding:"required"`
+	Removed    []PreviewAutomationHistorySampleResp `json:"removed" binding:"required"`
+	Overlapped []PreviewAutomationHistorySampleResp `json:"overlapped" binding:"required"`
+}
+
+// PreviewAutomationHistoryResp is the response payload for POST /api/v1/automations/preview-history.
+type PreviewAutomationHistoryResp struct {
+	ScannedCount          int                                   `json:"scannedCount" binding:"required"`
+	Truncated             bool                                  `json:"truncated" binding:"required"`
+	OldestTime            *time.Time                            `json:"oldestTime,omitempty" format:"date-time"`
+	NewestTime            *time.Time                            `json:"newestTime,omitempty" format:"date-time"`
+	EvaluatedAsEnabled    bool                                  `json:"evaluatedAsEnabled" binding:"required"`
+	BaselineEnabled       bool                                  `json:"baselineEnabled" binding:"required"`
+	BotDisabled           bool                                  `json:"botDisabled" binding:"required"`
+	HasContentFilters     bool                                  `json:"hasContentFilters" binding:"required"`
+	DirectUnresolvedCount int                                   `json:"directUnresolvedCount" binding:"required"`
+	Counts                PreviewAutomationHistoryCountsResp    `json:"counts" binding:"required"`
+	TotalAffectedSessions int                                   `json:"totalAffectedSessions" binding:"required"`
+	BySession             []PreviewAutomationHistorySessionResp `json:"bySession" binding:"required"`
+	Samples               PreviewAutomationHistorySamplesResp   `json:"samples" binding:"required"`
+}
+
+func previewAutomationHistoryResp(v model.AutomationHistoryPreviewResult) PreviewAutomationHistoryResp {
+	toSamples := func(list []model.AutomationHistoryPreviewSample) []PreviewAutomationHistorySampleResp {
+		out := make([]PreviewAutomationHistorySampleResp, 0, len(list))
+		for _, item := range list {
+			refs := make([]PreviewAutomationHistoryRefResp, 0, len(item.OverlappingAutomations))
+			for _, ref := range item.OverlappingAutomations {
+				refs = append(refs, PreviewAutomationHistoryRefResp{
+					ID:   string(ref.ID),
+					Name: ref.Name,
+				})
+			}
+			out = append(out, PreviewAutomationHistorySampleResp{
+				Sequence:               item.Sequence,
+				EventID:                item.EventID,
+				MessageID:              item.MessageID,
+				Time:                   item.Time.Local(),
+				ChannelID:              string(item.ChannelID),
+				ChannelName:            item.ChannelName,
+				SessionID:              item.SessionID,
+				SessionName:            item.SessionName,
+				SenderID:               item.SenderID,
+				SenderName:             item.SenderName,
+				IsSelf:                 item.IsSelf,
+				IsMentionSelf:          item.IsMentionSelf,
+				OverlappingAutomations: refs,
+			})
+		}
+		return out
+	}
+	bySession := make([]PreviewAutomationHistorySessionResp, 0, len(v.BySession))
+	for _, s := range v.BySession {
+		bySession = append(bySession, PreviewAutomationHistorySessionResp{
+			ChannelID:        string(s.ChannelID),
+			ChannelName:      s.ChannelName,
+			SessionID:        s.SessionID,
+			SessionName:      s.SessionName,
+			Baseline:         s.Baseline,
+			Proposed:         s.Proposed,
+			Added:            s.Added,
+			Removed:          s.Removed,
+			Overlapped:       s.Overlapped,
+			DirectUnresolved: s.DirectUnresolved,
+		})
+	}
+	var oldest, newest *time.Time
+	if v.OldestTime != nil {
+		t := v.OldestTime.Local()
+		oldest = &t
+	}
+	if v.NewestTime != nil {
+		t := v.NewestTime.Local()
+		newest = &t
+	}
+	return PreviewAutomationHistoryResp{
+		ScannedCount:          v.ScannedCount,
+		Truncated:             v.Truncated,
+		OldestTime:            oldest,
+		NewestTime:            newest,
+		EvaluatedAsEnabled:    v.EvaluatedAsEnabled,
+		BaselineEnabled:       v.BaselineEnabled,
+		BotDisabled:           v.BotDisabled,
+		HasContentFilters:     v.HasContentFilters,
+		DirectUnresolvedCount: v.DirectUnresolvedCount,
+		Counts: PreviewAutomationHistoryCountsResp{
+			Baseline:   v.Counts.Baseline,
+			Proposed:   v.Counts.Proposed,
+			Added:      v.Counts.Added,
+			Removed:    v.Counts.Removed,
+			Unchanged:  v.Counts.Unchanged,
+			Overlapped: v.Counts.Overlapped,
+		},
+		TotalAffectedSessions: v.TotalAffectedSessions,
+		BySession:             bySession,
+		Samples: PreviewAutomationHistorySamplesResp{
+			Added:      toSamples(v.Samples.Added),
+			Removed:    toSamples(v.Samples.Removed),
+			Overlapped: toSamples(v.Samples.Overlapped),
+		},
 	}
 }

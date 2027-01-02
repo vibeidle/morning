@@ -29,6 +29,7 @@ import {
 } from "@/components/automations/automation-shell";
 import { AutomationTrialDrawer } from "@/components/automations/automation-trial-drawer";
 import { AutomationsFilterRail } from "@/components/automations/automations-rail";
+import { MessageFilterBadges } from "@/components/automations/message-filter-utils";
 import { PermissionTierPicker } from "@/components/automations/permission-tier-picker";
 import {
   DetailBackBreadcrumb,
@@ -733,12 +734,23 @@ export default function AutomationDetailPage() {
     typeof t?.action.input === "object" &&
     Object.keys(t.action.input as Record<string, unknown>).length > 0;
 
-  const hasMentionSelf = Boolean(t?.messageFilters?.some((f) => f.mentionSelf));
+  const hasMessageFilters =
+    t?.trigger === "message" &&
+    Boolean(
+      t.messageFilters?.some(
+        (f) =>
+          f.mentionSelf ||
+          f.directOnly ||
+          (f.contains?.length ?? 0) > 0 ||
+          (f.prefixes?.length ?? 0) > 0 ||
+          (f.ignorePrefixes?.length ?? 0) > 0,
+      ),
+    );
   const hasDebounce = t?.trigger === "message" && (t.debounceSeconds ?? 0) > 0;
   const showConditionRow =
     Boolean(t) &&
     isReactive &&
-    ((t?.sessionRules?.length ?? 0) > 0 || hasMentionSelf || hasDebounce);
+    ((t?.sessionRules?.length ?? 0) > 0 || hasDebounce);
   const subscribedEvents = t?.trigger === "event" ? (t.events ?? []) : [];
   const showNextRunRow =
     Boolean(t) &&
@@ -1092,18 +1104,26 @@ export default function AutomationDetailPage() {
                             <SourceScope {...rule} />
                           </Fragment>
                         ))}
-                        {hasMentionSelf && (
-                          <span>
-                            {t.sessionRules.length > 0 ? "· " : ""}
-                            {workbenchText.rulesMentionSelfNote}
-                          </span>
-                        )}
                         {hasDebounce && (
                           <span>
-                            {t.sessionRules.length > 0 || hasMentionSelf ? "· " : ""}
+                            {t.sessionRules.length > 0 ? "· " : ""}
                             {formatMessage(workbenchText.rulesDebounceNote, { seconds: t.debounceSeconds ?? 0 })}
                           </span>
                         )}
+                      </dd>
+                    </>
+                  )}
+
+                  {hasMessageFilters && (
+                    <>
+                      <dt className="m-0 text-xs leading-[26px] text-muted-foreground">
+                        {workbenchText.rulesFilterLabel}
+                      </dt>
+                      <dd
+                        data-automation-filters-summary=""
+                        className="m-0 grid min-w-0 gap-1.5 pt-0.5 pb-1.5"
+                      >
+                        <MessageFilterBadges filters={t.messageFilters} />
                       </dd>
                     </>
                   )}

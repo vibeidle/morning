@@ -34,7 +34,7 @@ All Settings list, detail, create, and edit pages (Channels Info, Skills, Tools,
 ### Single Canonical Module (Forbid Parallel `*form-shell*` Wrappers)
 - **`web/src/components/settings/settings-page-layout.tsx` is the ONLY Settings page and form skeleton module.**
 - **Never** create parallel `*form-shell*` wrapper modules (e.g. `settings-form-shell.tsx`). Every Settings detail, create, and edit route composes from the canonical exports in `settings-page-layout.tsx`:
-  - `SettingsPageShell`, `SettingsPageContent`, `SettingsEntityHeader`, `SettingsListCard`, `SettingsListRow`, `SettingsSwitchRow`, `SettingsStickyFooter`, `SettingsFormShell`, and `SettingsDedicatedFormPage`.
+  - `SettingsPageShell`, `SettingsPageContent`, `SettingsEntityHeader`, `SettingsListCard`, `SettingsListRow`, `SettingsSwitchRow`, `SettingsStickyFooter`, `SettingsFormShell`, `SettingsDedicatedFormPage`, `SettingsLoadErrorCard`, and `SettingsConditionalSavePage`.
 - Enforced automatically by `design-contract.test.tsx`.
 
 ### Core Page, Topbar & Breadcrumb Rules

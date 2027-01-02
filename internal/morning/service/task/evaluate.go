@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/v2"
+	"strings"
 
 	"github.com/vibeidle/morning/internal/base/event"
 	base "github.com/vibeidle/morning/internal/base/model"
@@ -30,24 +31,99 @@ const (
 	EvalInvalidRules      RuleEvalReason = "invalid_rules"
 )
 
+// Diagnostic detail messages for read-only evaluation and event diagnosis.
+const (
+	DetailDirectStateUnresolved = "Session type is not cached; cannot confirm direct chat."
+)
+
 // RuleEvalResult reports the strictly read-only evaluation outcome of a single Automation against one EventLog entry.
 type RuleEvalResult struct {
-	Matched          bool
-	Reason           RuleEvalReason
-	Detail           string
-	ResolvedRule     model.Automation
-	ResolvedCoalesce string
-	BotStopEpoch     int64
+	Matched           bool
+	NeedsContentCheck bool
+	Reason            RuleEvalReason
+	Detail            string
+	ResolvedRule      model.Automation
+	ResolvedCoalesce  string
+	BotStopEpoch      int64
+	DirectState       model.DirectState
+	Filters           []model.MessageFilter
+}
+
+type directStateResolver func(ctx context.Context, automation model.Automation, channelID base.ChannelID, sessionID string) (model.DirectState, error)
+
+// resolveSessionDirectState classifies (channelID, sessionID) from in-memory SessionTargets without issuing RPCs.
+// queryable is true only when no authoritative observation exists in the current connection epoch.
+func resolveSessionDirectState(targets *model.SessionTargets, channelID base.ChannelID, sessionID string) (state model.DirectState, queryable bool) {
+	if channelID == "" || sessionID == "" {
+		return model.DirectStateUnresolved, false
+	}
+	if targets == nil {
+		return model.DirectStateUnresolved, true
+	}
+	snap := targets.Lookup(channelID, sessionID)
+	switch snap.State {
+	case model.SessionTargetResolved:
+		if snap.GroupID == "" && snap.ContactID != "" {
+			return model.DirectStateDirect, false
+		}
+		if snap.GroupID != "" {
+			return model.DirectStateNotDirect, false
+		}
+		return model.DirectStateUnresolved, false
+	case model.SessionTargetAuthoritativeUnknown:
+		return model.DirectStateUnresolved, false
+	default:
+		return model.DirectStateUnresolved, true
+	}
+}
+
+func summarizeContentFilters(filters []model.MessageFilter) string {
+	var contains, prefixes, ignore []string
+	seenC, seenP, seenI := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, f := range filters {
+		for _, v := range f.Contains {
+			k := strings.ToLower(v)
+			if !seenC[k] {
+				seenC[k] = true
+				contains = append(contains, v)
+			}
+		}
+		for _, v := range f.Prefixes {
+			k := strings.ToLower(v)
+			if !seenP[k] {
+				seenP[k] = true
+				prefixes = append(prefixes, v)
+			}
+		}
+		for _, v := range f.IgnorePrefixes {
+			k := strings.ToLower(v)
+			if !seenI[k] {
+				seenI[k] = true
+				ignore = append(ignore, v)
+			}
+		}
+	}
+	var parts []string
+	if len(contains) > 0 {
+		parts = append(parts, "contains: "+strings.Join(contains, ", "))
+	}
+	if len(prefixes) > 0 {
+		parts = append(parts, "prefixes: "+strings.Join(prefixes, ", "))
+	}
+	if len(ignore) > 0 {
+		parts = append(parts, "ignorePrefixes: "+strings.Join(ignore, ", "))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // EvaluateRule performs a strictly read-only evaluation of automation against ev without mutating storage
-// (never writes schedule_error and never triggers live dev-plugin reload writes).
+// (never writes schedule_error, never triggers live dev-plugin reload writes, never issues upstream RPCs).
 // When botState is provided, it avoids redundant bot queries; otherwise EvaluateRule reads bot state directly.
 func (s *Service) EvaluateRule(ctx context.Context, automation model.Automation, ev model.EventLog, baseMsg *model.MessageInput, senderErr error, botState *botEffectiveCache) (RuleEvalResult, error) {
-	return s.evaluateRule(ctx, automation, ev, baseMsg, senderErr, botState, true)
+	return s.evaluateRule(ctx, automation, ev, baseMsg, senderErr, botState, true, nil)
 }
 
-func (s *Service) evaluateRule(ctx context.Context, automation model.Automation, ev model.EventLog, baseMsg *model.MessageInput, senderErr error, botState *botEffectiveCache, readOnly bool) (RuleEvalResult, error) {
+func (s *Service) evaluateRule(ctx context.Context, automation model.Automation, ev model.EventLog, baseMsg *model.MessageInput, senderErr error, botState *botEffectiveCache, readOnly bool, resolveDirect directStateResolver) (RuleEvalResult, error) {
 	res := RuleEvalResult{ResolvedRule: automation}
 	if !automation.Enabled || automation.Suspended {
 		res.Reason = EvalDisabled
@@ -166,12 +242,38 @@ func (s *Service) evaluateRule(ctx context.Context, automation model.Automation,
 			res.Reason = EvalInvalidRules
 			return res, nil
 		}
-		if !model.MatchesMessageFilters(filters, msg) {
+		res.Filters = filters
+		directState := model.DirectStateUnresolved
+		if model.NeedsDirectCheck(filters) {
+			state, queryable := resolveSessionDirectState(s.sessionTargets, msg.ChannelID, msg.SessionID)
+			if queryable && resolveDirect != nil {
+				resolvedState, resolveErr := resolveDirect(ctx, automation, msg.ChannelID, msg.SessionID)
+				if resolveErr != nil {
+					return res, resolveErr
+				}
+				state = resolvedState
+			}
+			directState = state
+		}
+		res.DirectState = directState
+		if !model.MatchesMessageMetadataFilters(filters, msg, directState) {
 			res.Reason = EvalFilterMismatch
+			if model.NeedsDirectCheck(filters) && directState == model.DirectStateUnresolved && model.MatchesMessageMetadataFilters(filters, msg, model.DirectStateDirect) {
+				res.Detail = DetailDirectStateUnresolved
+			}
 			return res, nil
 		}
 		res.Matched = true
 		res.Reason = EvalMatched
+		if model.HasContentConditions(filters) {
+			res.NeedsContentCheck = true
+			summary := summarizeContentFilters(filters)
+			if summary != "" {
+				res.Detail = "Session and trigger matched; content conditions (" + summary + ") require reading the original message."
+			} else {
+				res.Detail = "Session and trigger matched; content conditions require reading the original message."
+			}
+		}
 		return res, nil
 	}
 
@@ -237,7 +339,7 @@ func (s *Service) lookupBotState(ctx context.Context, automation model.Automatio
 }
 
 // DiagnoseEvent evaluates all Automations of the matching trigger type against ev strictly read-only
-// (never mutates DB, never triggers dev plugin reloads, never fetches upstream message bodies, never invokes LLMs).
+// (never mutates DB, never triggers dev plugin reloads, never fetches upstream message bodies or session metadata, never invokes LLMs).
 func (s *Service) DiagnoseEvent(ctx context.Context, ev model.EventLog) ([]model.EventRuleDiagnostic, error) {
 	trigger := "event"
 	if ev.Type == model.MessageCreated {
@@ -272,6 +374,7 @@ func (s *Service) DiagnoseEvent(ctx context.Context, ev model.EventLog) ([]model
 			RuleUpdatedAt:         rule.UpdatedAt,
 			RuleUpdatedAfterEvent: !eventRefTime.IsZero() && rule.UpdatedAt.After(eventRefTime),
 			Matched:               res.Matched,
+			NeedsContentCheck:     res.NeedsContentCheck,
 			Reason:                string(res.Reason),
 			Detail:                res.Detail,
 		})

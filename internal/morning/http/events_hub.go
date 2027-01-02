@@ -205,6 +205,7 @@ type EventRuleDiagnosticResp struct {
 	RuleUpdatedAt         time.Time `json:"ruleUpdatedAt" binding:"required" format:"date-time"`
 	RuleUpdatedAfterEvent bool      `json:"ruleUpdatedAfterEvent" binding:"required"`
 	Matched               bool      `json:"matched" binding:"required"`
+	NeedsContentCheck     bool      `json:"needsContentCheck,omitempty"`
 	Reason                string    `json:"reason" binding:"required"`
 	Detail                string    `json:"detail,omitempty"`
 }
@@ -660,6 +661,7 @@ func (s *Service) handleDiagnoseEvent(c *gin.Context) {
 			RuleUpdatedAt:         it.RuleUpdatedAt.Local(),
 			RuleUpdatedAfterEvent: it.RuleUpdatedAfterEvent,
 			Matched:               it.Matched,
+			NeedsContentCheck:     it.NeedsContentCheck,
 			Reason:                it.Reason,
 			Detail:                it.Detail,
 		})

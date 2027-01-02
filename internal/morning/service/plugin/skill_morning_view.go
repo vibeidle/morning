@@ -12,7 +12,7 @@ Build live, interactive morning plugin views, panels, and private ` + "`ui.serve
 
 ## 1. v6 Manifest Model (` + "`permissions`" + `, ` + "`visibility`" + `, Orthogonal Contributions)
 morning plugins use a flat v6 ` + "`plugin.json`" + ` manifest with **no** legacy ` + "`execution`" + `, ` + "`functions`" + `, ` + "`surfaces`" + `, or top-level ` + "`exec`" + ` fields:
-- **Atomic ` + "`permissions`" + `** (declare only what is needed): ` + "`library.read`" + `, ` + "`library.write`" + `, ` + "`channels.read`" + `, ` + "`channels.write`" + `, ` + "`people.read`" + `, ` + "`people.write`" + `, ` + "`events.read`" + `, ` + "`events.write`" + `, ` + "`net`" + `, ` + "`llm`" + `, ` + "`exec`" + `.
+- **Atomic ` + "`permissions`" + `** (declare only what is needed): ` + "`library.read`" + `, ` + "`library.write`" + `, ` + "`channels.read`" + `, ` + "`channels.write`" + `, ` + "`people.read`" + `, ` + "`people.write`" + `, ` + "`events.read`" + `, ` + "`events.write`" + `, ` + "`notify`" + `, ` + "`net`" + `, ` + "`llm`" + `, ` + "`exec`" + `.
 - **Derived ` + "`visibility`" + ` & ` + "`riskLevel`" + `**:
   - Pure UI / board pages with no ` + "`permissions`" + ` default to ` + "`visibility: \"all\"`" + ` (` + "`riskLevel: \"declarative\"`" + ` or ` + "`\"sandboxed\"`" + `).
   - Adding ` + "`permissions`" + `, ` + "`tools`" + `, ` + "`hooks`" + `, ` + "`automation`" + `, or ` + "`ui.server`" + ` defaults to ` + "`visibility: \"admin\"`" + ` (set ` + "`\"visibility\": \"all\"`" + ` explicitly if non-admin viewers should also access the view after admin approval).

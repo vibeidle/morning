@@ -40,10 +40,16 @@ type channelTimeoutState struct {
 	untilSeq    int64
 }
 
+type sessionDirectKey struct {
+	channelID base.ChannelID
+	sessionID string
+}
+
 type batchEvalCache struct {
 	bots            botEffectiveCache
 	channels        map[base.ChannelID]model.Channel
 	hasDirectory    map[base.ChannelID]bool
+	sessionDirect   map[sessionDirectKey]model.DirectState
 	channelTimeouts map[base.ChannelID]channelTimeoutState
 	batchTailSeq    int64
 }
@@ -55,6 +61,7 @@ func newBatchEvalCache(channelTimeouts map[base.ChannelID]channelTimeoutState, b
 	return &batchEvalCache{
 		channels:        make(map[base.ChannelID]model.Channel),
 		hasDirectory:    make(map[base.ChannelID]bool),
+		sessionDirect:   make(map[sessionDirectKey]model.DirectState),
 		channelTimeouts: channelTimeouts,
 		batchTailSeq:    batchTailSeq,
 	}
@@ -233,15 +240,81 @@ func isTimeoutError(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errors.ErrDeadlineExceeded) || errors.Is(err, errors.ErrUpstreamTimeout)
 }
 
-// assignMessageWithAutomations evaluates all enabled message Automations against ev using strictly read-only EvaluateRule,
-// fetching the source message at most once per event with timeout min(admissionGetMessageTimeout, remainingBatchBudget)
-// and short-circuiting channels with repeated consecutive timeouts.
+func (s *Service) resolveDirectForAdmission(ctx context.Context, automation model.Automation, ev model.EventLog, cache *batchEvalCache, batchDeadline time.Time, allowBudgetCutoff bool) (model.DirectState, error) {
+	key := sessionDirectKey{channelID: ev.ChannelID, sessionID: ev.SessionID}
+	if cached, ok := cache.sessionDirect[key]; ok {
+		return cached, nil
+	}
+	if s.channels == nil {
+		cache.sessionDirect[key] = model.DirectStateUnresolved
+		return model.DirectStateUnresolved, nil
+	}
+	st := cache.channelTimeouts[ev.ChannelID]
+	if st.untilSeq > 0 && ev.Sequence > st.untilSeq {
+		st = channelTimeoutState{}
+		delete(cache.channelTimeouts, ev.ChannelID)
+	}
+	if st.consecutive >= admissionChannelTimeoutLimit {
+		cache.sessionDirect[key] = model.DirectStateUnresolved
+		return model.DirectStateUnresolved, nil
+	}
+	remaining := time.Until(batchDeadline)
+	if allowBudgetCutoff && remaining <= 0 {
+		return model.DirectStateUnresolved, errBatchBudgetExceeded
+	}
+	callTimeout := admissionGetMessageTimeout
+	budgetClipped := false
+	if remaining > 0 && remaining < callTimeout {
+		callTimeout = remaining
+		budgetClipped = true
+	} else if remaining <= 0 {
+		callTimeout = min(admissionGetMessageTimeout, admissionBatchBudget)
+	}
+	call := model.WithToolCaller(ctx, "internal", string(automation.ID))
+	readCtx, cancel := context.WithTimeout(call, callTimeout)
+	sess, declared, sessErr := s.channels.GetSessionReadOnly(readCtx, ev.ChannelID, ev.SessionID)
+	cancel()
+	if isTimeoutError(sessErr) {
+		if allowBudgetCutoff && budgetClipped && ctx.Err() == nil {
+			return model.DirectStateUnresolved, errBatchBudgetExceeded
+		}
+		st.consecutive++
+		if st.untilSeq == 0 {
+			st.untilSeq = cache.batchTailSeq
+		}
+		cache.channelTimeouts[ev.ChannelID] = st
+		cache.sessionDirect[key] = model.DirectStateUnresolved
+		return model.DirectStateUnresolved, nil
+	}
+	if sessErr == nil {
+		delete(cache.channelTimeouts, ev.ChannelID)
+	}
+	state := model.DirectStateUnresolved
+	if sessErr == nil && declared {
+		if s.sessionTargets != nil {
+			state, _ = resolveSessionDirectState(s.sessionTargets, ev.ChannelID, ev.SessionID)
+		} else if sess.GroupID == "" && sess.ContactID != "" {
+			state = model.DirectStateDirect
+		} else if sess.GroupID != "" {
+			state = model.DirectStateNotDirect
+		}
+	}
+	cache.sessionDirect[key] = state
+	return state, nil
+}
+
+// assignMessageWithAutomations evaluates all enabled message Automations against ev using two-stage admission:
+// Stage 1 evaluates metadata (resolving direct-chat state via GetSessionReadOnly at most once per (channel, session) per batch when needed);
+// Stage 2 fetches the source message at most once per event and evaluates content filters without creating event_executions or Runs on mismatch.
 func (s *Service) assignMessageWithAutomations(ctx context.Context, ev model.EventLog, automations []model.Automation, cache *batchEvalCache, batchDeadline time.Time, allowBudgetCutoff bool) ([]model.EventExecution, error) {
 	if len(automations) == 0 {
 		return nil, nil
 	}
 	baseInput := ev.MatchingInput()
 	senderErr := s.identifySenderCached(ctx, &baseInput, cache)
+	resolveDirect := func(callCtx context.Context, auto model.Automation, _ base.ChannelID, _ string) (model.DirectState, error) {
+		return s.resolveDirectForAdmission(callCtx, auto, ev, cache, batchDeadline, allowBudgetCutoff)
+	}
 
 	var (
 		fetchedMsg   bool
@@ -250,7 +323,7 @@ func (s *Service) assignMessageWithAutomations(ctx context.Context, ev model.Eve
 		rows         = make([]model.EventExecution, 0, len(automations))
 	)
 	for _, automation := range automations {
-		evalRes, err := s.evaluateRule(ctx, automation, ev, &baseInput, senderErr, &cache.bots, false)
+		evalRes, err := s.evaluateRule(ctx, automation, ev, &baseInput, senderErr, &cache.bots, false, resolveDirect)
 		if err != nil {
 			return nil, err
 		}
@@ -323,11 +396,27 @@ func (s *Service) assignMessageWithAutomations(ctx context.Context, ev model.Eve
 				frozen := messageInput(message)
 				frozen.SenderIdentityURI = baseInput.SenderIdentityURI
 				frozen.IsSelf = baseInput.IsSelf
-				filters, err := automation.MessageFilters.Decode[[]model.MessageFilter]()
-				if err != nil {
-					return nil, err
+				frozen.IsMentionSelf = baseInput.IsMentionSelf
+				filters := evalRes.Filters
+				if filters == nil {
+					var decErr error
+					filters, decErr = automation.MessageFilters.Decode[[]model.MessageFilter]()
+					if decErr != nil {
+						return nil, decErr
+					}
 				}
-				frozen.MatchedTriggers = model.MatchingMessageFilters(filters, baseInput)
+				stage2Input := baseInput
+				stage2Input.Content = frozen.Content
+				stage2Input.Type = frozen.Type
+				stage2Input.ReplyTo = frozen.ReplyTo
+				stage2Input.Media = frozen.Media
+				stage2Input.Payload = frozen.Payload
+				matchedIdx, matchedPrefix := model.MatchMessageFilters(filters, stage2Input, evalRes.DirectState)
+				if len(filters) > 0 && len(matchedIdx) == 0 {
+					continue
+				}
+				frozen.MatchedTriggers = matchedIdx
+				frozen.MatchedPrefix = matchedPrefix
 				action, actionErr := actionValue(automation)
 				if actionErr != nil {
 					return nil, actionErr
@@ -389,7 +478,7 @@ func (s *Service) assignChannelEventWithAutomations(ctx context.Context, ev mode
 	}
 	rows := make([]model.EventExecution, 0, len(automations))
 	for _, automation := range automations {
-		evalRes, err := s.evaluateRule(ctx, automation, ev, nil, nil, &cache.bots, false)
+		evalRes, err := s.evaluateRule(ctx, automation, ev, nil, nil, &cache.bots, false, nil)
 		if err != nil {
 			return nil, err
 		}

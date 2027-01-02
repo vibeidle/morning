@@ -260,6 +260,11 @@ func validateAutomationBundle(m model.PluginManifest) error {
 		if r.Trigger != "message" && (r.DebounceSeconds > 0 || len(r.MessageFilters) > 0) {
 			return errors.ErrInvalidArgument.New("Automation rule debounceSeconds and messageFilters require trigger \"message\": " + r.Key)
 		}
+		if r.Trigger == "message" && len(r.MessageFilters) > 0 {
+			if _, err := model.NormalizeMessageFilters(r.MessageFilters); err != nil {
+				return err
+			}
+		}
 		if r.Coalesce != "" && r.Coalesce != "latest" && r.Coalesce != "none" {
 			return errors.ErrInvalidArgument.New("Automation rule coalesce must be latest or none: " + r.Key)
 		}
@@ -700,8 +705,14 @@ func syncPluginAutomationBundleTx(tx *db.LibraryTx, pkgName string, b model.Plug
 			botID = syncedBotIDByKey[decl.Bot]
 		}
 
-		filters := decl.MessageFilters
-		if filters == nil || decl.Trigger != "message" {
+		var filters []model.MessageFilter
+		if decl.Trigger == "message" {
+			var normErr error
+			filters, normErr = model.NormalizeMessageFilters(decl.MessageFilters)
+			if normErr != nil {
+				return nil, normErr
+			}
+		} else {
 			filters = []model.MessageFilter{}
 		}
 		filtersJSON, err := sqltype.EncodeJSON(filters)

@@ -31,6 +31,7 @@ import {
   type SubnavToggle,
 } from "@/components/layout/page";
 import { ShortcutHelpDialog, isMacPlatform } from "@/components/layout/shortcut-help-dialog";
+import { SidebarHealthIndicator } from "@/components/notifications/sidebar-health-indicator";
 import { PluginIcon, type PluginIconSpec } from "@/components/plugins/plugin-icon";
 import { PluginViewPoolProvider } from "@/components/plugins/plugin-view-pool";
 import { SettingsModalContext, useSettingsNavigation } from "@/components/settings/settings-context";
@@ -638,6 +639,7 @@ export function AppLayout() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+          <SidebarHealthIndicator isAdmin={isAdmin} onNavigate={onNavigate} />
         </div>
       </div>
     </>

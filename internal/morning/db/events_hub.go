@@ -83,6 +83,32 @@ func (s *Store) EventLogByEventID(ctx context.Context, eventID string) (model.Ev
 	return row, lookupError(err)
 }
 
+// ListRecentMessageEventsForPreview reads up to limit+1 recent message.created events strictly read-only,
+// bypassing QueryEventLog's 200-row cap and without filtering by automationID or acted status.
+func (s *Store) ListRecentMessageEventsForPreview(ctx context.Context, since time.Time, limit int) ([]model.EventLog, bool, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	if limit > 1000 {
+		limit = 1000
+	}
+	var rows []model.EventLog
+	err := s.handle.Read().WithContext(ctx).
+		Model(&model.EventLog{}).
+		Where("type = ? AND admitted_at >= ?", model.MessageCreated, sqltype.NormalizeTime(since.UTC())).
+		Order("sequence DESC").
+		Limit(limit + 1).
+		Find(&rows).Error
+	if err != nil {
+		return nil, false, err
+	}
+	truncated := len(rows) > limit
+	if truncated {
+		rows = rows[:limit]
+	}
+	return rows, truncated, nil
+}
+
 // globToLikeSuperset converts a Go path.Match pattern into a conservative SQL LIKE pattern
 // using '!' as the ESCAPE character. Every name matched by path.Match is guaranteed to match
 // the resulting LIKE pattern on both SQLite and PostgreSQL; Go event.MatchPattern performs

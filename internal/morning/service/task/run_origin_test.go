@@ -43,6 +43,10 @@ func (emptyChannels) GetMessage(context.Context, base.ChannelID, string, string)
 	return model.Message{}, errors.ErrNotFound
 }
 
+func (emptyChannels) GetSessionReadOnly(context.Context, base.ChannelID, string) (model.Session, bool, error) {
+	return model.Session{}, false, nil
+}
+
 func (emptyChannels) ListSessions(context.Context, base.ChannelID, string, string, string, int) (model.SessionPage, error) {
 	return model.SessionPage{}, nil
 }

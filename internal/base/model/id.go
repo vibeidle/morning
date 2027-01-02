@@ -19,7 +19,25 @@ const (
 	PendingActionPrefix id.Prefix = "act"
 	// MCPServerPrefix identifies a configured external MCP Server.
 	MCPServerPrefix id.Prefix = "mcp"
+	// NotificationDeliveryPrefix identifies a notification delivery receipt record.
+	NotificationDeliveryPrefix id.Prefix = "ntf"
 )
+
+// NotificationDeliveryID is the TypeID of a notification delivery receipt.
+type NotificationDeliveryID string
+
+// NewNotificationDeliveryID generates a UUIDv7 NotificationDelivery TypeID.
+func NewNotificationDeliveryID() NotificationDeliveryID {
+	return NotificationDeliveryID(id.NewTypeID(NotificationDeliveryPrefix))
+}
+
+// Validate checks the NotificationDelivery ID prefix, canonical encoding, and UUIDv7 bits.
+func (v NotificationDeliveryID) Validate() error {
+	if !id.ValidTypeID(string(v), NotificationDeliveryPrefix) {
+		return errors.ErrInvalidArgument.New("Invalid notification delivery ID.")
+	}
+	return nil
+}
 
 // PendingActionID is the TypeID of a background Run pending action.
 type PendingActionID string
