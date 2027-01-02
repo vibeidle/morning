@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { CheckCircle2, CircleAlert } from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { ChannelIcon } from "@/components/channel-icon";
 import {
   SettingsConditionalSavePage,
   SettingsListCard,
@@ -30,6 +31,7 @@ import {
   cloneAlertConfig,
   countDisabledAlertTypes,
   isSameAlertConfig,
+  lookupCachedChannelIcon,
   notificationAlertConfigQuery,
   notificationAlertsQuery,
   notificationKeys,
@@ -234,6 +236,15 @@ export default function AdminAlertsPage() {
                     data-alert-title=""
                     className="text-sm font-medium text-foreground wrap-anywhere"
                   >
+                    {item.channelType && (
+                      <ChannelIcon
+                        type={item.channelType}
+                        icon={lookupCachedChannelIcon(queryClient, item)}
+                        size={14}
+                        tone="tinted"
+                        className="mr-1.5 inline-flex align-[-2px]"
+                      />
+                    )}
                     {title}
                   </span>
                   <span

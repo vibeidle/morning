@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { ChannelIcon } from "@/components/channel-icon";
 import { NotificationSessionSelect } from "@/components/notifications/notification-session-select";
 import {
   SettingsConditionalSavePage,
@@ -27,6 +28,7 @@ import {
   isSameDesktopNotificationConfig,
   isSameIMNotificationConfig,
   isSameNotificationConfig,
+  lookupCachedChannelIcon,
   notificationConfigQuery,
   notificationKeys,
   sendDesktopBridgeTest,
@@ -714,8 +716,16 @@ export default function AdminNotificationsPage() {
                       className="flex min-h-[52px] items-center gap-3 px-3.5 py-2"
                     >
                       <div className="grid min-w-0 flex-1 gap-0.5">
-                        <span className="truncate text-sm text-foreground" title={title}>
-                          {title}
+                        <span className="flex min-w-0 items-center gap-1.5 text-sm text-foreground" title={title}>
+                          {item.channelType && (
+                            <ChannelIcon
+                              type={item.channelType}
+                              icon={lookupCachedChannelIcon(queryClient, item)}
+                              size={14}
+                              tone="tinted"
+                            />
+                          )}
+                          <span className="truncate">{title}</span>
                         </span>
                         <span className="text-xs text-muted-foreground tabular wrap-anywhere">
                           {metaParts.join(" · ")}

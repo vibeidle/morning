@@ -527,17 +527,7 @@ func (s *Service) Alerts(ctx context.Context) (model.NotificationAlertsSnapshot,
 		if st.AcknowledgedAt == nil {
 			unacked++
 		}
-		alert := model.NotificationAlertFromState(st, "")
-		if chID, ok := strings.CutPrefix(st.FaultDomain, "channel:"); ok && chID != "" {
-			if ct, cached := channelTypes[chID]; cached {
-				alert.ChannelType = ct
-			} else if s.store != nil {
-				if ch, err := s.store.Channel(ctx, chID); err == nil {
-					alert.ChannelType = ch.ChannelType
-				}
-				channelTypes[chID] = alert.ChannelType
-			}
-		}
+		alert := model.NotificationAlertFromState(st, s.resolveChannelType(ctx, st.FaultDomain, channelTypes))
 		items = append(items, alert)
 	}
 	return model.NotificationAlertsSnapshot{
@@ -575,13 +565,7 @@ func (s *Service) Ack(ctx context.Context, dedupKey string, acknowledged bool, s
 	if modified {
 		s.publishHealth(ctx)
 	}
-	alert := model.NotificationAlertFromState(updated, "")
-	if chID, ok := strings.CutPrefix(updated.FaultDomain, "channel:"); ok && chID != "" && s.store != nil {
-		if ch, chErr := s.store.Channel(ctx, chID); chErr == nil {
-			alert.ChannelType = ch.ChannelType
-		}
-	}
-	return alert, nil
+	return model.NotificationAlertFromState(updated, s.resolveChannelType(ctx, updated.FaultDomain, nil)), nil
 }
 
 // AckAll marks every currently unacknowledged enabled operational alert as acknowledged.
@@ -744,10 +728,36 @@ func (s *Service) Deliveries(ctx context.Context, beforeID base.NotificationDeli
 	if err != nil {
 		return model.NotificationDeliveriesPage{}, err
 	}
+	channelTypes := map[string]string{}
+	for i := range items {
+		items[i].ChannelType = s.resolveChannelType(ctx, items[i].FaultDomain, channelTypes)
+	}
 	return model.NotificationDeliveriesPage{
 		Items:   items,
 		HasMore: hasMore,
 	}, nil
+}
+
+func (s *Service) resolveChannelType(ctx context.Context, faultDomain string, cache map[string]string) string {
+	chID, ok := strings.CutPrefix(faultDomain, "channel:")
+	if !ok || chID == "" {
+		return ""
+	}
+	if cache != nil {
+		if ct, cached := cache[chID]; cached {
+			return ct
+		}
+	}
+	var ct string
+	if s.store != nil {
+		if ch, err := s.store.Channel(ctx, chID); err == nil {
+			ct = ch.ChannelType
+		}
+	}
+	if cache != nil {
+		cache[chID] = ct
+	}
+	return ct
 }
 
 // Test sends a single test notification through desktop or im strictly using saved configuration.

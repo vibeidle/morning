@@ -124,6 +124,38 @@ func TestNotificationHTTPAPI(t *testing.T) {
 		m, _ := store.EnsureMorning(ctx)
 		ch, _ := store.SaveInfo(ctx, model.Channel{ID: base.NewChannelID(), MorningID: m.ID, Name: "bot", ChannelType: "telegram", AccountID: "acct"})
 		notifySvc.HandleEvent(ctx, event.Event{Type: event.ChannelOffline, ChannelID: string(ch.ID)})
+		notifySvc.FlushAlertBurst(ctx)
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/notifications/deliveries?limit=10", nil)
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET deliveries after offline status = %d", rec.Code)
+		}
+		var offlineDelivResp struct {
+			Data NotificationDeliveriesResp `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &offlineDelivResp); err != nil {
+			t.Fatalf("unmarshal offline deliveries: %v", err)
+		}
+		var foundChannelDelivery, foundTestDelivery bool
+		for _, item := range offlineDelivResp.Data.Items {
+			if item.Kind == model.NotificationKindChannelOffline {
+				foundChannelDelivery = true
+				if item.ChannelType != "telegram" {
+					t.Fatalf("channel_offline delivery channelType = %q, want telegram", item.ChannelType)
+				}
+			}
+			if item.Category == model.NotificationCategoryTest {
+				foundTestDelivery = true
+				if item.ChannelType != "" {
+					t.Fatalf("test delivery channelType = %q, want empty", item.ChannelType)
+				}
+			}
+		}
+		if !foundChannelDelivery || !foundTestDelivery {
+			t.Fatalf("expected channel_offline and test deliveries, got %+v", offlineDelivResp.Data.Items)
+		}
 
 		emptyJSON, _ := sqltype.ParseJSON([]byte(`{}`))
 		wh := model.Webhook{

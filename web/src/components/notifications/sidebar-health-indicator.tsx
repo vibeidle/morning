@@ -1,7 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight, CircleAlert } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { ChannelIcon } from "@/components/channel-icon";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/menu";
 import {
   alertDestinationHref,
@@ -10,6 +11,7 @@ import {
   sortAlertsStable,
 } from "@/lib/notification-format";
 import {
+  lookupCachedChannelIcon,
   notificationAlertsQuery,
   useMarkAlertsSeen,
   useMinuteTick,
@@ -33,6 +35,7 @@ export function SidebarHealthIndicator({
 }) {
   useLocale();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
 
   const alertsQuery = useQuery({
@@ -41,23 +44,31 @@ export function SidebarHealthIndicator({
     retry: false,
   });
 
-  useNotificationHealthEvents(isAdmin);
-  const nowMs = useMinuteTick(isAdmin && open);
-
   const activeCount = alertsQuery.data?.activeCount ?? 0;
   const unacknowledgedCount = alertsQuery.data?.unacknowledgedCount ?? 0;
   const items = useMemo(
     () => sortAlertsStable(alertsQuery.data?.items ?? []),
     [alertsQuery.data?.items],
   );
+  const canShow = isAdmin && activeCount > 0;
+  const popoverOpen = canShow && open;
+
+  useEffect(() => {
+    if (!canShow && open) {
+      setOpen(false);
+    }
+  }, [canShow, open]);
+
+  useNotificationHealthEvents(isAdmin);
+  const nowMs = useMinuteTick(popoverOpen);
 
   useMarkAlertsSeen(
     items,
-    isAdmin && open && alertsQuery.isSuccess && items.length > 0,
+    popoverOpen && alertsQuery.isSuccess && items.length > 0,
     alertsQuery.dataUpdatedAt,
   );
 
-  if (!isAdmin || activeCount <= 0) {
+  if (!canShow) {
     return null;
   }
 
@@ -80,7 +91,7 @@ export function SidebarHealthIndicator({
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={popoverOpen} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -119,8 +130,16 @@ export function SidebarHealthIndicator({
                   className="mt-0.5 size-4 shrink-0 self-start text-destructive"
                 />
                 <span className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="truncate text-sm font-medium text-foreground">
-                    {formatAlertTitle(item)}
+                  <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+                    {item.channelType && (
+                      <ChannelIcon
+                        type={item.channelType}
+                        icon={lookupCachedChannelIcon(queryClient, item)}
+                        size={14}
+                        tone="tinted"
+                      />
+                    )}
+                    <span className="truncate">{formatAlertTitle(item)}</span>
                   </span>
                   <span className="truncate text-xs text-muted-foreground tabular">
                     {formatAlertMeta(item, nowMs)}

@@ -31,6 +31,7 @@ function renderAlertsPage({
   alertConfigResp,
   alertConfigPromise,
   alertConfigError,
+  channelsResp,
 }: {
   alertsResp?: NotificationAlertsResp;
   alertsPromise?: Promise<NotificationAlertsResp>;
@@ -38,6 +39,7 @@ function renderAlertsPage({
   alertConfigResp?: NotificationAlertConfigResp;
   alertConfigPromise?: Promise<NotificationAlertConfigResp>;
   alertConfigError?: boolean;
+  channelsResp?: unknown[];
 } = {}) {
   const alerts: NotificationAlertsResp = alertsResp ?? {
     activeCount: 0,
@@ -67,6 +69,9 @@ function renderAlertsPage({
         } as never;
       }
       return reply(alertConfig);
+    }
+    if (path === "/api/v1/channels") {
+      return reply({ items: channelsResp ?? [], pagination: {} });
     }
     return reply({ items: [], pagination: {} });
   });
@@ -987,5 +992,130 @@ describe("AdminAlertsPage (C1 v4)", () => {
       automationFailures: { enabled: true, threshold: 5 },
       repeatReminders: false,
     });
+  });
+
+  it("renders channel SVG icons only for channel-scoped alerts and reuses cached custom icons passively", async () => {
+    const now = Date.now();
+    const { container } = renderAlertsPage({
+      channelsResp: [
+        {
+          id: "ch_custom01",
+          type: "custom-plugin",
+          name: "Custom Bridge",
+          icon: { path: "M4 12h16", viewBox: "0 0 24 24" },
+        },
+      ],
+      alertsResp: {
+        activeCount: 6,
+        unacknowledgedCount: 0,
+        items: [
+          {
+            dedupKey: "ops:channel_offline:ch_tg01",
+            faultDomain: "channel:ch_tg01",
+            kind: "channel_offline",
+            sourceID: "ch_tg01",
+            sourceName: "acme_support_bot",
+            channelType: "telegram",
+            title: "acme_support_bot is offline",
+            occurrenceCount: 1,
+            suppressedCount: 0,
+            firstTriggeredAt: new Date(now - 60 * 60_000).toISOString(),
+            lastOccurredAt: new Date(now - 60 * 60_000).toISOString(),
+            acknowledgedAt: new Date(now - 10 * 60_000).toISOString(),
+            updatedAt: new Date(now).toISOString(),
+          },
+          {
+            dedupKey: "ops:outbox_failed:ch_slack01",
+            faultDomain: "channel:ch_slack01",
+            kind: "outbox_failed",
+            sourceID: "ch_slack01",
+            sourceName: "Acme EU",
+            channelType: "slack",
+            title: "3 messages failed to send",
+            occurrenceCount: 3,
+            suppressedCount: 0,
+            firstTriggeredAt: new Date(now - 50 * 60_000).toISOString(),
+            lastOccurredAt: new Date(now - 50 * 60_000).toISOString(),
+            acknowledgedAt: new Date(now - 10 * 60_000).toISOString(),
+            updatedAt: new Date(now).toISOString(),
+          },
+          {
+            dedupKey: "ops:channel_offline:ch_custom01",
+            faultDomain: "channel:ch_custom01",
+            kind: "channel_offline",
+            sourceID: "ch_custom01",
+            sourceName: "Custom Bridge",
+            channelType: "custom-plugin",
+            title: "Custom Bridge is offline",
+            occurrenceCount: 1,
+            suppressedCount: 0,
+            firstTriggeredAt: new Date(now - 40 * 60_000).toISOString(),
+            lastOccurredAt: new Date(now - 40 * 60_000).toISOString(),
+            acknowledgedAt: new Date(now - 10 * 60_000).toISOString(),
+            updatedAt: new Date(now).toISOString(),
+          },
+          {
+            dedupKey: "ops:automation_failures:tsk_1",
+            faultDomain: "automation:tsk_1",
+            kind: "automation_failures",
+            sourceID: "tsk_1",
+            sourceName: "退款分诊",
+            title: "退款分诊 failed 3 times in a row",
+            occurrenceCount: 3,
+            suppressedCount: 0,
+            firstTriggeredAt: new Date(now - 30 * 60_000).toISOString(),
+            lastOccurredAt: new Date(now - 30 * 60_000).toISOString(),
+            acknowledgedAt: new Date(now - 10 * 60_000).toISOString(),
+            updatedAt: new Date(now).toISOString(),
+          },
+          {
+            dedupKey: "ops:webhook_drop:wh_1",
+            faultDomain: "webhook:wh_1",
+            kind: "webhook_drop",
+            sourceID: "wh_1",
+            sourceName: "ops-relay",
+            title: "ops-relay dropped 2 events",
+            occurrenceCount: 2,
+            suppressedCount: 0,
+            firstTriggeredAt: new Date(now - 20 * 60_000).toISOString(),
+            lastOccurredAt: new Date(now - 20 * 60_000).toISOString(),
+            acknowledgedAt: new Date(now - 10 * 60_000).toISOString(),
+            updatedAt: new Date(now).toISOString(),
+          },
+          {
+            dedupKey: "ops:outbox_failed:global",
+            faultDomain: "outbox:global",
+            kind: "outbox_failed",
+            sourceID: "",
+            sourceName: "",
+            title: "5 messages failed to send",
+            occurrenceCount: 5,
+            suppressedCount: 0,
+            firstTriggeredAt: new Date(now - 10 * 60_000).toISOString(),
+            lastOccurredAt: new Date(now - 10 * 60_000).toISOString(),
+            acknowledgedAt: new Date(now - 5 * 60_000).toISOString(),
+            updatedAt: new Date(now).toISOString(),
+          },
+        ],
+      },
+    });
+
+    await screen.findByText("acme_support_bot 通道离线");
+
+    const tgTitle = container.querySelector('[data-alert-key="ops:channel_offline:ch_tg01"] [data-alert-title]') as HTMLElement;
+    const slackTitle = container.querySelector('[data-alert-key="ops:outbox_failed:ch_slack01"] [data-alert-title]') as HTMLElement;
+    const customTitle = container.querySelector('[data-alert-key="ops:channel_offline:ch_custom01"] [data-alert-title]') as HTMLElement;
+    const autoTitle = container.querySelector('[data-alert-key="ops:automation_failures:tsk_1"] [data-alert-title]') as HTMLElement;
+    const whTitle = container.querySelector('[data-alert-key="ops:webhook_drop:wh_1"] [data-alert-title]') as HTMLElement;
+    const globalOutboxTitle = container.querySelector('[data-alert-key="ops:outbox_failed:global"] [data-alert-title]') as HTMLElement;
+
+    expect(tgTitle.querySelector('svg[data-channel-icon="telegram"]')).not.toBeNull();
+    expect(slackTitle.querySelector('svg[data-channel-icon="slack"]')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(customTitle.querySelector('svg[data-channel-custom-icon="svg"]')).not.toBeNull();
+    });
+    expect(autoTitle.querySelector("svg")).toBeNull();
+    expect(whTitle.querySelector("svg")).toBeNull();
+    expect(globalOutboxTitle.querySelector("svg")).toBeNull();
   });
 });

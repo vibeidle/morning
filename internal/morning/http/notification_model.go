@@ -171,6 +171,7 @@ type NotificationDeliveryResp struct {
 	Kind           string    `json:"kind"`
 	FaultDomain    string    `json:"faultDomain"`
 	SourceName     string    `json:"sourceName"`
+	ChannelType    string    `json:"channelType,omitempty"`
 	AlertEventType string    `json:"alertEventType,omitempty"`
 	ItemCount      int       `json:"itemCount"`
 	ChannelKind    string    `json:"channelKind" enums:"desktop,im"`
@@ -372,6 +373,7 @@ func notificationDeliveriesResp(page model.NotificationDeliveriesPage) Notificat
 			Kind:           d.Kind,
 			FaultDomain:    d.FaultDomain,
 			SourceName:     d.SourceName,
+			ChannelType:    d.ChannelType,
 			AlertEventType: d.AlertEventType,
 			ItemCount:      d.ItemCount,
 			ChannelKind:    d.ChannelKind,

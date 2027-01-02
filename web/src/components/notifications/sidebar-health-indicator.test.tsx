@@ -32,7 +32,7 @@ function renderIndicator(isAdmin: boolean, alertsData: NotificationAlertsResp) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
-  return { ...view, router };
+  return { ...view, queryClient, router };
 }
 
 beforeEach(() => {
@@ -233,5 +233,149 @@ describe("SidebarHealthIndicator (B3 v4)", () => {
         seenOccurredAt: new Date(now - 120 * 60_000).toISOString(),
       },
     });
+  });
+
+  it("resets open state when alerts clear to zero so a later alert stays closed and does not auto-ACK", async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    const postSpy = vi.spyOn(client, "POST").mockResolvedValue(reply({}));
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+
+    const { container, queryClient } = renderIndicator(true, {
+      activeCount: 1,
+      unacknowledgedCount: 1,
+      items: [
+        {
+          dedupKey: "ops:channel_offline:ch_1",
+          faultDomain: "channel:ch_1",
+          kind: "channel_offline",
+          sourceID: "ch_1",
+          sourceName: "acme_support_bot",
+          channelType: "telegram",
+          title: "acme_support_bot is offline",
+          occurrenceCount: 1,
+          suppressedCount: 0,
+          firstTriggeredAt: new Date(now - 10 * 60_000).toISOString(),
+          lastOccurredAt: new Date(now - 10 * 60_000).toISOString(),
+          updatedAt: new Date(now).toISOString(),
+        },
+      ],
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    const trigger = screen.getByRole("button", { name: "1 项告警，1 项未查看" });
+    fireEvent.click(trigger);
+    expect(screen.getByText("acme_support_bot 通道离线")).toBeTruthy();
+
+    await act(async () => {
+      queryClient.setQueryData(["notifications", "alerts"], {
+        activeCount: 0,
+        unacknowledgedCount: 0,
+        items: [],
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(container.querySelector("[data-sidebar-health-trigger]")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await act(async () => {
+      queryClient.setQueryData(["notifications", "alerts"], {
+        activeCount: 1,
+        unacknowledgedCount: 1,
+        items: [
+          {
+            dedupKey: "ops:outbox_failed:ch_2",
+            faultDomain: "channel:ch_2",
+            kind: "outbox_failed",
+            sourceID: "ch_2",
+            sourceName: "Acme EU",
+            channelType: "slack",
+            title: "2 messages failed to send",
+            occurrenceCount: 2,
+            suppressedCount: 0,
+            firstTriggeredAt: new Date(now).toISOString(),
+            lastOccurredAt: new Date(now).toISOString(),
+            updatedAt: new Date(now).toISOString(),
+          },
+        ],
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(container.querySelector("[data-sidebar-health-trigger]")).not.toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText("Acme EU 有 2 条消息发送失败")).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(postSpy).not.toHaveBeenCalled();
+  });
+
+  it("renders channel SVG icons for channel alerts in the popover without extra channel requests", async () => {
+    const now = Date.now();
+    const { queryClient } = renderIndicator(true, {
+      activeCount: 3,
+      unacknowledgedCount: 2,
+      items: [
+        {
+          dedupKey: "ops:channel_offline:ch_1",
+          faultDomain: "channel:ch_1",
+          kind: "channel_offline",
+          sourceID: "ch_1",
+          sourceName: "acme_support_bot",
+          channelType: "telegram",
+          title: "acme_support_bot is offline",
+          occurrenceCount: 1,
+          suppressedCount: 0,
+          firstTriggeredAt: new Date(now - 30 * 60_000).toISOString(),
+          lastOccurredAt: new Date(now - 30 * 60_000).toISOString(),
+          updatedAt: new Date(now).toISOString(),
+        },
+        {
+          dedupKey: "ops:outbox_failed:ch_2",
+          faultDomain: "channel:ch_2",
+          kind: "outbox_failed",
+          sourceID: "ch_2",
+          sourceName: "Acme EU",
+          channelType: "slack",
+          title: "3 messages failed to send",
+          occurrenceCount: 3,
+          suppressedCount: 0,
+          firstTriggeredAt: new Date(now - 20 * 60_000).toISOString(),
+          lastOccurredAt: new Date(now - 20 * 60_000).toISOString(),
+          updatedAt: new Date(now).toISOString(),
+        },
+        {
+          dedupKey: "ops:automation_failures:tsk_1",
+          faultDomain: "automation:tsk_1",
+          kind: "automation_failures",
+          sourceID: "tsk_1",
+          sourceName: "退款分诊",
+          title: "退款分诊 failed 3 times in a row",
+          occurrenceCount: 3,
+          suppressedCount: 0,
+          firstTriggeredAt: new Date(now - 10 * 60_000).toISOString(),
+          lastOccurredAt: new Date(now - 10 * 60_000).toISOString(),
+          acknowledgedAt: new Date(now - 5 * 60_000).toISOString(),
+          updatedAt: new Date(now).toISOString(),
+        },
+      ],
+    });
+    queryClient.setQueryData(["sidebar-channels"], [
+      { id: "ch_2", type: "slack", name: "Acme EU", icon: { path: "M4 12h16", viewBox: "0 0 24 24" } },
+    ]);
+
+    const trigger = await screen.findByRole("button", { name: "3 项告警，2 项未查看" });
+    fireEvent.click(trigger);
+
+    const dialog = await screen.findByRole("dialog", { name: "告警" });
+    expect(dialog.querySelector('svg[data-channel-icon="telegram"]')).not.toBeNull();
+    expect(dialog.querySelector('svg[data-channel-custom-icon="svg"]')).not.toBeNull();
+    expect(dialog.querySelectorAll("svg[data-channel-icon], svg[data-channel-custom-icon]").length).toBe(2);
+    expect(vi.mocked(client.GET)).not.toHaveBeenCalledWith("/api/v1/channels", expect.anything());
   });
 });

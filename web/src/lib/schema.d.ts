@@ -9609,6 +9609,7 @@ export interface components {
             alertEventType?: string;
             category?: "ops" | "attention" | "custom" | "test";
             channelKind?: "desktop" | "im";
+            channelType?: string;
             createdAt?: string;
             dedupKey?: string;
             error?: string;

@@ -1,7 +1,8 @@
 import { queryOptions, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { client, unwrap, type Schemas } from "@/lib/api";
+import { client, unwrap, type Channel, type Schemas } from "@/lib/api";
 import { hasLocalAdministrator, testDesktopNotification } from "@/lib/bridge";
+import { channelKeys } from "@/lib/channels";
 import { useEvents } from "@/lib/events";
 
 export type NotificationSourceFilterDTO = Schemas["http.NotificationSourceFilterDTO"];
@@ -500,4 +501,44 @@ export function alertThresholdOptions(...extra: number[]): number[] {
     }
   }
   return Array.from(set).sort((a, b) => a - b);
+}
+
+/**
+ * extractNotificationChannelID extracts a channel ID from a channel-scoped
+ * faultDomain ("channel:<id>") or falls back to sourceID when faultDomain is absent.
+ */
+export function extractNotificationChannelID(item: {
+  faultDomain?: string;
+  sourceID?: string;
+}): string | undefined {
+  const domain = item.faultDomain?.trim();
+  if (domain) {
+    if (!domain.startsWith("channel:")) return undefined;
+    const id = domain.slice("channel:".length).trim();
+    return id || undefined;
+  }
+  const sourceID = item.sourceID?.trim();
+  return sourceID || undefined;
+}
+
+/**
+ * lookupCachedChannelIcon passively looks up a channel's custom icon from
+ * QueryClient's already-cached sidebar or full channel lists without issuing
+ * any network request.
+ */
+export function lookupCachedChannelIcon(
+  queryClient: QueryClient,
+  item: { faultDomain?: string; sourceID?: string },
+): Channel["icon"] | undefined {
+  const channelID = extractNotificationChannelID(item);
+  if (!channelID) return undefined;
+  const lists = [
+    queryClient.getQueryData<Channel[]>(channelKeys.sidebar()),
+    queryClient.getQueryData<Channel[]>(channelKeys.all()),
+  ];
+  for (const list of lists) {
+    const found = list?.find((channel) => channel.id === channelID);
+    if (found?.icon !== undefined) return found.icon;
+  }
+  return undefined;
 }

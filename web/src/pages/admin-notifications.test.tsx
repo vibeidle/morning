@@ -540,4 +540,75 @@ describe("AdminNotificationsPage (B2 v4)", () => {
     expect(await screen.findByText("无法加载通知设置")).toBeTruthy();
     expect(screen.getByText("service unavailable")).toBeTruthy();
   });
+
+  it("renders inline channel SVG icons on channel-scoped delivery rows only", async () => {
+    const { container } = renderNotificationsPage({
+      deliveriesResp: {
+        hasMore: false,
+        items: [
+          {
+            id: "ntf_ch_1",
+            dedupKey: "ops:channel_offline:ch_tg",
+            category: "ops",
+            kind: "channel_offline",
+            faultDomain: "channel:ch_tg",
+            sourceName: "acme_support_bot",
+            channelType: "telegram",
+            alertEventType: "triggered",
+            channelKind: "desktop",
+            status: "dispatched",
+            title: "acme_support_bot is offline",
+            createdAt: new Date().toISOString(),
+          },
+          {
+            id: "ntf_ch_2",
+            dedupKey: "ops:channel_offline:ch_dt",
+            category: "ops",
+            kind: "channel_offline",
+            faultDomain: "channel:ch_dt",
+            sourceName: "钉钉-值班02",
+            channelType: "dingtalk",
+            alertEventType: "resolved",
+            channelKind: "desktop",
+            status: "dispatched",
+            title: "钉钉-值班02 is back online",
+            createdAt: new Date().toISOString(),
+          },
+          {
+            id: "ntf_ch_3",
+            dedupKey: "ops:outbox_failed:ch_slack",
+            category: "ops",
+            kind: "outbox_failed",
+            faultDomain: "channel:ch_slack",
+            sourceName: "Acme EU",
+            channelType: "slack",
+            alertEventType: "triggered",
+            itemCount: 2,
+            channelKind: "im",
+            status: "sent",
+            title: "2 messages failed to send",
+            createdAt: new Date().toISOString(),
+          },
+          {
+            id: "ntf_test_1",
+            dedupKey: "test:desktop",
+            category: "test",
+            kind: "test",
+            channelKind: "desktop",
+            status: "dispatched",
+            title: "Test notification",
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      },
+    });
+
+    await screen.findByText("acme_support_bot 通道离线");
+    const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-delivery]"));
+    expect(rows).toHaveLength(4);
+    expect(rows[0]?.querySelector('svg[data-channel-icon="telegram"]')).not.toBeNull();
+    expect(rows[1]?.querySelector('svg[data-channel-icon="dingtalk"]')).not.toBeNull();
+    expect(rows[2]?.querySelector('svg[data-channel-icon="slack"]')).not.toBeNull();
+    expect(rows[3]?.querySelector("svg")).toBeNull();
+  });
 });

@@ -372,6 +372,7 @@ type NotificationDelivery struct {
 	Kind           string                      `json:"kind" gorm:"column:kind;type:text;not null"`
 	FaultDomain    string                      `json:"faultDomain" gorm:"column:fault_domain;type:text;not null;default:''"`
 	SourceName     string                      `json:"sourceName" gorm:"column:source_name;type:text;not null;default:''"`
+	ChannelType    string                      `json:"channelType,omitempty" gorm:"-"`
 	AlertEventType string                      `json:"alertEventType,omitempty" gorm:"column:alert_event_type;type:text;not null;default:''"`
 	ItemCount      int                         `json:"itemCount" gorm:"column:item_count;type:bigint;not null;default:0"`
 	ChannelKind    string                      `json:"channelKind" gorm:"column:channel_kind;type:text;not null"`

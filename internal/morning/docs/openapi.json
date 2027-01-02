@@ -11849,6 +11849,9 @@
                         ],
                         "type": "string"
                     },
+                    "channelType": {
+                        "type": "string"
+                    },
                     "createdAt": {
                         "type": "string"
                     },

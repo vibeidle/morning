@@ -2170,3 +2170,80 @@ func TestOutboxQuickMultiHopRetrySweepBeforeFlushWindow(t *testing.T) {
 		}
 	})
 }
+
+func TestDeliveriesEnrichChannelType(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, handle *database.Handle) {
+		ctx := t.Context()
+		clk := newFakeClock(time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC))
+		ev := &fakeEvents{}
+		tgCh := createTestChannel(t, store, "acme_support_bot", "telegram")
+		slackCh := createTestChannel(t, store, "Acme EU", "slack")
+
+		svc := notify.New(store, ev, notify.Options{Clock: clk.Now, DisableTimers: true})
+
+		if _, err := svc.Test(ctx, model.NotificationChannelDesktop); err != nil {
+			t.Fatalf("Test desktop: %v", err)
+		}
+
+		clk.Advance(time.Second)
+		svc.HandleEvent(ctx, event.Event{
+			Type:      event.ChannelOffline,
+			ChannelID: string(tgCh.ID),
+			Data:      mustJSON(t, map[string]any{"since": clk.Now()}),
+		})
+		svc.FlushAlertBurst(ctx)
+
+		clk.Advance(time.Minute)
+		svc.HandleEvent(ctx, event.Event{
+			Type:      event.ChannelStatus,
+			ChannelID: string(tgCh.ID),
+			Data:      mustJSON(t, map[string]any{"online": true}),
+		})
+
+		clk.Advance(time.Minute)
+		ob := createTestOutbox(t, store, handle, model.OutboxStatusFailed, []model.OutboxTarget{
+			{Position: 0, ChannelID: string(slackCh.ID), SessionID: "s_1", Status: model.OutboxTargetStatusFailed, Error: "rate limit"},
+		})
+		svc.HandleEvent(ctx, event.Event{
+			Type: event.OutboxFinished,
+			Data: mustJSON(t, model.OutboxFinished{OutboxID: ob.ID, Status: model.OutboxStatusFailed, AuthorID: "admin"}),
+		})
+		svc.FlushOutboxWindow(ctx)
+		svc.FlushAlertBurst(ctx)
+
+		page, err := svc.Deliveries(ctx, "", 20)
+		if err != nil {
+			t.Fatalf("Deliveries: %v", err)
+		}
+		var sawOfflineTriggered, sawOfflineResolved, sawOutboxFailed, sawTest bool
+		for _, item := range page.Items {
+			switch {
+			case item.Kind == model.NotificationKindChannelOffline && item.AlertEventType == model.NotificationAlertEventTriggered:
+				sawOfflineTriggered = true
+				if item.ChannelType != "telegram" {
+					t.Errorf("channel_offline triggered ChannelType = %q, want telegram", item.ChannelType)
+				}
+			case item.Kind == model.NotificationKindChannelOffline && item.AlertEventType == model.NotificationAlertEventResolved:
+				sawOfflineResolved = true
+				if item.ChannelType != "telegram" {
+					t.Errorf("channel_offline resolved ChannelType = %q, want telegram", item.ChannelType)
+				}
+			case item.Kind == model.NotificationKindOutboxFailed:
+				sawOutboxFailed = true
+				if item.ChannelType != "slack" {
+					t.Errorf("single-channel outbox_failed ChannelType = %q, want slack", item.ChannelType)
+				}
+			case item.Category == model.NotificationCategoryTest:
+				sawTest = true
+				if item.ChannelType != "" {
+					t.Errorf("test delivery ChannelType = %q, want empty", item.ChannelType)
+				}
+			}
+		}
+		if !sawOfflineTriggered || !sawOfflineResolved || !sawOutboxFailed || !sawTest {
+			t.Fatalf("missing expected deliveries: triggered=%v resolved=%v outbox=%v test=%v (items=%+v)",
+				sawOfflineTriggered, sawOfflineResolved, sawOutboxFailed, sawTest, page.Items)
+		}
+	})
+}
