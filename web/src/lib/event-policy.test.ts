@@ -33,6 +33,9 @@ const VISIBLE_BUILTIN_EVENTS = [
   "plugin.changed",
   "plugin.config_changed",
   "plugin.view_event",
+  "system.alert",
+  "system.attention_reminder",
+  "system.custom_notification",
 ] as const;
 
 describe("event-policy (Go parity)", () => {
@@ -66,6 +69,11 @@ describe("event-policy (Go parity)", () => {
       ["plugin.changed", "system"],
       ["plugin.config_changed", "system"],
       ["system.health", "system"],
+      ["system.alert", "system"],
+      ["system.attention_reminder", "system"],
+      ["system.custom_notification", "system"],
+      ["system.notification_desktop", "system"],
+      ["system.notification_health", "system"],
       ["chat.approval.updated", "system"],
       ["chat.session.updated", "system"],
       ["view.kv_changed", "system"],

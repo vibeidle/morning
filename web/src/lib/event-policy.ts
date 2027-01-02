@@ -79,6 +79,8 @@ const WEBHOOK_EXCLUDED_EXACT = new Set([
   "plugin.view_event",
   "channel.directory.updated",
   "channel.removed",
+  "system.notification_desktop",
+  "system.notification_health",
 ]);
 
 const WEBHOOK_EXCLUDED_PREFIXES = PREFIX_RULES.filter((r) => r.webhookExcluded).map((r) => r.prefix);

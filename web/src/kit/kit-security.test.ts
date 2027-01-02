@@ -554,10 +554,10 @@ describe("L-008 security roundtrip and adversarial vectors (>= 20 vectors)", () 
     HTMLDialogElement.prototype.showModal = function () {
       this.setAttribute("open", "");
     };
-    HTMLDialogElement.prototype.matches = function (sel: string) {
+    HTMLDialogElement.prototype.matches = (function (this: HTMLDialogElement, sel: string): boolean {
       if (sel === ":modal") return this.hasAttribute("open");
       return origMatches.call(this, sel);
-    };
+    }) as Element["matches"];
     try {
       window.morningKit.openLightbox({
         src: "https://example.com/v.mp4",

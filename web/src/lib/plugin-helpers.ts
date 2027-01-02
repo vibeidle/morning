@@ -24,6 +24,7 @@ export type PluginPermissionKey =
   | "people.write"
   | "events.read"
   | "events.write"
+  | "notify"
   | "net"
   | "llm"
   | "exec";
@@ -37,6 +38,7 @@ export const PERMISSION_ORDER: readonly PluginPermissionKey[] = [
   "people.write",
   "events.read",
   "events.write",
+  "notify",
   "net",
   "llm",
   "exec",

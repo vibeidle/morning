@@ -975,6 +975,16 @@ const adminSystemRoute = createRoute({
   path: "/admin/system",
   component: lazyRouteComponent(() => import("@/pages/admin-system")),
 });
+const adminAlertsRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/admin/alerts",
+  component: lazyRouteComponent(() => import("@/pages/admin-alerts")),
+});
+const adminNotificationsRoute = createRoute({
+  getParentRoute: () => settingsAdminRoute,
+  path: "/admin/notifications",
+  component: lazyRouteComponent(() => import("@/pages/admin-notifications")),
+});
 const adminStorageRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/admin/storage", component: lazyRouteComponent(() => import("@/pages/admin-storage")) });
 const adminStorageNewRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/admin/storage/new", component: lazyRouteComponent(() => import("@/pages/admin-storage-form"), "AdminStorageNewPage") });
 const adminStorageEditRoute = createRoute({ getParentRoute: () => settingsAdminRoute, path: "/admin/storage/$storageID", component: lazyRouteComponent(() => import("@/pages/admin-storage-form"), "AdminStorageEditPage") });
@@ -1037,6 +1047,8 @@ const routeTree = rootRoute.addChildren([
         adminStorageNewRoute,
         adminStorageEditRoute,
         adminSystemRoute,
+        adminAlertsRoute,
+        adminNotificationsRoute,
         pluginsInstalledRoute,
         pluginsDiscoverRoute,
         pluginsReviewRoute,

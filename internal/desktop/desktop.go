@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/protocol"
 	"github.com/rs/zerolog"
@@ -369,7 +370,7 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 	updater := newLiveDesktopUpdateController(func(err error) {
 		xlog.WithError(logger.Error(), err).Msg("Desktop update failed")
 	})
-	bridge := &WebBridge{client: client, downloads: make(chan webDownloadNotice, 16), updates: updater}
+	bridge := &WebBridge{client: client, downloads: make(chan webDownloadNotice, 16), testTracker: &desktopTestTracker{}, updates: updater}
 	bridge.browserAddress = func(ctx context.Context) (string, error) { return daemon.BrowserAddress(ctx, home) }
 	bridge.openBrowser = host.openExternal
 	bridge.copyText = func(text string) error { mygo.Clipboard.WriteText(text); return nil }
@@ -625,6 +626,7 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 	}
 	mygo.App.OnSecondInstance(func([]string, string) { show() })
 	mygo.App.OnActivate(func(bool) { show() })
+	mygo.App.OnNotificationClick(func(string) { show() })
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if handleBeforeQuit(e, done, cancel, sessionEndingShutdownTimeout, func() {
 			quit.Do(func() {
@@ -736,6 +738,7 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 				backgroundUpdates(lifetime, updater)
 			})
 			defer updates.Wait()
+			var notifyOnce sync.Once
 			var serviceDone chan error
 			var stopService context.CancelFunc
 
@@ -808,6 +811,54 @@ func runDesktop(ctx context.Context, home string, run func(context.Context, func
 							reportError(err)
 						}
 					}
+				})
+				notifyOnce.Do(func() {
+					updates.Go(func() {
+						runner := &desktopNotificationRunner{
+							dial: func(ctx context.Context) (*websocket.Conn, *http.Response, error) {
+								return dialWebEvents(ctx, bridge.client)
+							},
+							show: showMygoNotification,
+							onClick: func(link string) {
+								go navigateFromNotificationClick(
+									lifetime,
+									link,
+									func() { mygo.App.WhenReady(func() { show() }) },
+									func(ctx context.Context) bool {
+										pageCh := make(chan *mygo.Page, 1)
+										mygo.App.WhenReady(func() {
+											if webWindow != nil {
+												pageCh <- webWindow.Page()
+											} else {
+												pageCh <- nil
+											}
+										})
+										select {
+										case page := <-pageCh:
+											return allowWebPageLeave(ctx, page)
+										case <-ctx.Done():
+											return false
+										}
+									},
+									func(validLink string) {
+										mygo.App.WhenReady(func() {
+											if webWindow != nil {
+												_ = webWindow.Page().LoadURL(webPreviewOrigin + validLink)
+											}
+										})
+									},
+								)
+							},
+							logger: logger,
+							skipRecent: func(payload model.NotificationEventPayload) bool {
+								if bridge.testTracker == nil {
+									return false
+								}
+								return bridge.testTracker.shouldSkip(payload, time.Now())
+							},
+						}
+						runner.run(lifetime)
+					})
 				})
 
 				connected = true

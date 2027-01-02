@@ -229,7 +229,7 @@ func (s *Service) launch(ctx context.Context, cfg model.RunConfig, emit func(mod
 				}
 			} else if err != nil {
 				return err
-			} else if d, decErr := blocking.Deferred.Decode[agentmodel.Deferred](); decErr == nil && d.IsToolApproval() {
+			} else if d, decErr := blocking.Deferred.Decode[agentmodel.Deferred](); decErr == nil && (d.IsToolApproval() || d.IsQuestion()) {
 				s.publishDeferredEvent(ctx, blocking, "chat_turn")
 			}
 			return a.flushSegment(ctx, status, "", 0)

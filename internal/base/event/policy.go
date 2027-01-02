@@ -113,9 +113,11 @@ var knownStandardEvents = map[string]bool{
 }
 
 var webhookExcludedExact = map[string]bool{
-	PluginViewEvent:         true,
-	ChannelDirectoryUpdated: true,
-	ChannelRemoved:          true,
+	PluginViewEvent:           true,
+	ChannelDirectoryUpdated:   true,
+	ChannelRemoved:            true,
+	SystemNotificationDesktop: true,
+	SystemNotificationHealth:  true,
 }
 
 var builtinEventOrder = [...]string{
@@ -136,6 +138,9 @@ var builtinEventOrder = [...]string{
 	PluginChanged,
 	PluginConfigChanged,
 	PluginViewEvent,
+	SystemAlert,
+	SystemAttentionReminder,
+	SystemCustomNotification,
 }
 
 var (

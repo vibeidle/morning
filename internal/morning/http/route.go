@@ -280,6 +280,7 @@ func (s *Service) initAccountRouter(api *gin.RouterGroup) {
 	s.initOutboxRouter(api)
 	s.initPendingActionRouter(api)
 	s.initAttentionRouter(api)
+	s.initNotificationRouter(api)
 }
 
 // initAPIKeyRouter registers credential management operations under the current authentication group.

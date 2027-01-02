@@ -221,7 +221,9 @@ func (w *targetWorker) flushDrops(ctx context.Context) {
 	defer cancel()
 	if err := w.svc.store.RecordWebhookDropWindow(writeCtx, w.id, first, last, n); err != nil {
 		xlog.WithError(zerolog.Ctx(ctx).Warn().Str("webhookID", string(w.id)).Int64("dropped", n), err).Msg("Webhook drop recording failed")
+		return
 	}
+	w.svc.notifyDropRecorded(writeCtx, w.id)
 }
 
 func (w *targetWorker) runDropFlusher(ctx context.Context) {

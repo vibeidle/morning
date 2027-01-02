@@ -21,7 +21,8 @@ import (
 // migrates kv_store people_groups_workspace_refs_v1 to people_groups_library_refs_v1,
 // rewrites stored workspace:// links to library://, and migrates plugin replacementOrder["workspace"] to "library".
 // Revision 8 rebuilds persisted search_fragments for the gse v1.3.4 lexical analyzer upgrade without DDL changes.
-const CurrentVersion int64 = 8
+// Revision 9 adds notification_states and notification_deliveries tables for unified notifications.
+const CurrentVersion int64 = 9
 
 // Revision records the registered schema fingerprint for a numbered schema version.
 type Revision struct {
@@ -73,6 +74,11 @@ var revisions = []Revision{
 		SQLite:         "c5d9a9a55ae1115119f9ba6672b355bbe2a218511f5a87af4ce3b556180f8d27",
 		Postgres:       "a6b0f81f6d912902e730b32a4066ea142b2846bb7a68f8d4e8f244889181bc5f",
 		DataOnlyReason: "gse v1.3.4 lexical analyzer version bump rebuilds persisted search_fragments on startup",
+	},
+	{
+		Version:  9,
+		SQLite:   "e86a2b0f727381d12118d4419bedda2daf2059392f73448fc1a3561e81fdcef1",
+		Postgres: "97e8a445cdec3a82e273dfc04acf531c61d2da4f30f80404512ae5e401d3bce5",
 	},
 }
 

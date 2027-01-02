@@ -772,3 +772,22 @@ func TestManifestVisibilityValues(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallAndCallNotifyNamedPlugin(t *testing.T) {
+	t.Parallel()
+	databasetest.RunBackends(t, func(t *testing.T, handle *database.Handle) {
+		f := setup(t, handle)
+		bundle := todoBundle()
+		bundle.Manifest.Name = "notify"
+		if _, err := f.service.Install(f.ctx, bundle, ""); err != nil {
+			t.Fatalf("Install plugin named notify failed: %v", err)
+		}
+		out, err := f.catalog.Call(f.ctx, "notify.add", "", jsontext.Value(`{"text":"example"}`))
+		if err != nil {
+			t.Fatalf("catalog.Call(notify.add) failed: %v", err)
+		}
+		if out != `{"text":"example"}` {
+			t.Fatalf("notify.add output = %s, want {\"text\":\"example\"}", out)
+		}
+	})
+}

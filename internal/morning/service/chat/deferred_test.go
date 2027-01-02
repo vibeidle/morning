@@ -401,3 +401,36 @@ func TestActiveDeferredCardsReadOnlyRowTolerantNoResumeAndBotFallback(t *testing
 		}
 	})
 }
+
+func TestPendingQuestionPublishesChatApprovalUpdatedWithKindQuestion(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, h *database.Handle) {
+		questionArgs := `{"questions":[{"id":"q1","header":"Target","question":"Which environment?","type":"single","options":[{"id":"prod","label":"Prod"},{"id":"stg","label":"Staging"}]}]}`
+		f := newTurnFixture(t, store, h, func(_ context.Context, _ llm.Request, _ func(llm.Event) error) (llm.Response, error) {
+			return toolCallsResponse(llm.ToolCall{ID: "ask-1", Name: "ask_user", Arguments: jsontext.Value(questionArgs)}), nil
+		})
+		pub := &captureApprovalPublisher{}
+		f.service.events = pub
+
+		run := f.send(t, "Deploy now")
+		f.wait(t, run)
+
+		var sawQuestionEvent bool
+		for _, ev := range pub.snapshot() {
+			if ev.Type != event.ChatApprovalUpdated || ev.ChatSessionID != f.ref.SessionID {
+				continue
+			}
+			var payload struct {
+				Kind   string `json:"kind"`
+				State  string `json:"state"`
+				Origin string `json:"origin"`
+			}
+			if json.Unmarshal(ev.Data, &payload) == nil && payload.Kind == "question" && payload.State == "pending" && payload.Origin == "chat_turn" {
+				sawQuestionEvent = true
+			}
+		}
+		if !sawQuestionEvent {
+			t.Fatalf("pending chat question did not publish chat.approval.updated with kind=question state=pending; events=%+v", pub.snapshot())
+		}
+	})
+}
