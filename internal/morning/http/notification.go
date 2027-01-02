@@ -15,6 +15,8 @@ import (
 type NotificationService interface {
 	ConfigView(context.Context) (model.NotificationConfigView, error)
 	UpdateConfig(context.Context, model.NotificationConfig) (model.NotificationConfigView, error)
+	AlertConfig(context.Context) (model.NotificationAlertConfig, error)
+	UpdateAlertConfig(context.Context, model.NotificationAlertConfig) (model.NotificationAlertConfig, error)
 	Test(context.Context, string) (model.NotificationTestResult, error)
 	Alerts(context.Context) (model.NotificationAlertsSnapshot, error)
 	Ack(context.Context, string, bool) (model.NotificationAlert, error)
@@ -29,6 +31,8 @@ func (s *Service) initNotificationRouter(api *gin.RouterGroup) {
 	group.PUT("/config", s.handleUpdateNotificationConfig)
 	group.POST("/test", s.handleTestNotification)
 	group.GET("/alerts", s.handleGetNotificationAlerts)
+	group.GET("/alerts/config", s.handleGetNotificationAlertConfig)
+	group.PUT("/alerts/config", s.handleUpdateNotificationAlertConfig)
 	group.POST("/alerts/ack", s.handleAckNotificationAlert)
 	group.POST("/alerts/ack-all", s.handleAckAllNotificationAlerts)
 	group.POST("/alerts/clear", s.handleClearNotificationAlert)
@@ -156,10 +160,63 @@ func (s *Service) handleGetNotificationAlerts(c *gin.Context) {
 	basehttp.Success(c, notificationAlertsResp(snap))
 }
 
+// handleGetNotificationAlertConfig reads persisted built-in alert condition settings.
+//
+//	@Summary		Get alert condition configuration
+//	@Description	Administrator only. Returns built-in operational alert toggles, consecutive automation failure threshold, and repeat reminder preference.
+//	@ID				getNotificationAlertConfig
+//	@Tags			System
+//	@Produce		json
+//	@Success		200		{object}	SuccessResp[NotificationAlertConfigResp]
+//	@Failure		401		{object}	basehttp.Response	"Invalid credentials"
+//	@Failure		403		{object}	basehttp.Response	"Administrator required"
+//	@Failure		default	{object}	basehttp.Response	"Read failure"
+//	@Security		BearerAuth
+//	@Security		CookieAuth
+//	@Router			/api/v1/notifications/alerts/config [get]
+func (s *Service) handleGetNotificationAlertConfig(c *gin.Context) {
+	cfg, err := s.notifications.AlertConfig(c.Request.Context())
+	if err != nil {
+		basehttp.Fail(c, err)
+		return
+	}
+	basehttp.Success(c, notificationAlertConfigResp(cfg))
+}
+
+// handleUpdateNotificationAlertConfig validates and saves built-in alert condition settings.
+//
+//	@Summary		Update alert condition configuration
+//	@Description	Administrator only. Validates and saves built-in operational alert toggles, consecutive automation failure threshold (1-20), and repeat reminder preference.
+//	@ID				updateNotificationAlertConfig
+//	@Tags			System
+//	@Accept			json
+//	@Produce		json
+//	@Param			body	body		NotificationAlertConfigReq	true	"Built-in alert condition configuration"
+//	@Success		200		{object}	SuccessResp[NotificationAlertConfigResp]
+//	@Failure		400		{object}	basehttp.Response	"Invalid configuration"
+//	@Failure		401		{object}	basehttp.Response	"Invalid credentials"
+//	@Failure		403		{object}	basehttp.Response	"Administrator required"
+//	@Failure		default	{object}	basehttp.Response	"Save failure"
+//	@Security		BearerAuth
+//	@Security		CookieAuth
+//	@Router			/api/v1/notifications/alerts/config [put]
+func (s *Service) handleUpdateNotificationAlertConfig(c *gin.Context) {
+	var req NotificationAlertConfigReq
+	if !readConfigJSON(c, &req) {
+		return
+	}
+	saved, err := s.notifications.UpdateAlertConfig(c.Request.Context(), notificationAlertConfigFromReq(req))
+	if err != nil {
+		basehttp.Fail(c, err)
+		return
+	}
+	basehttp.Success(c, notificationAlertConfigResp(saved))
+}
+
 // handleAckNotificationAlert acknowledges or unacknowledges a single operational alert.
 //
 //	@Summary		Acknowledge or unacknowledge an operational alert
-//	@Description	Administrator only. Sets or clears acknowledgedAt to stop or resume 6h/24h repeat reminders without removing the alert.
+//	@Description	Administrator only. Sets or clears acknowledgedAt to stop or resume repeat reminders without removing the alert.
 //	@ID				ackNotificationAlert
 //	@Tags			System
 //	@Accept			json

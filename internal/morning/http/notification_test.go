@@ -412,3 +412,101 @@ func TestNotificationHTTPDisableIMWithDuplicatePrimaryAndFallback(t *testing.T) 
 		}
 	})
 }
+
+func TestNotificationHTTPAlertConfigValidationAndIsolation(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		notifySvc := notify.New(store, nil, notify.Options{DisableTimers: true})
+
+		gin.SetMode(gin.TestMode)
+		router := gin.New()
+		svc := &Service{notifications: notifySvc, callTimeout: 5 * time.Second}
+		api := router.Group("/api/v1", func(c *gin.Context) {
+			c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), &auth.Principal{Subject: auth.LocalAdmin, Kind: auth.LocalAdmin}))
+			c.Next()
+		})
+		svc.initNotificationRouter(api)
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/notifications/alerts/config", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET alerts/config status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var getResp struct {
+			Data NotificationAlertConfigResp `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &getResp); err != nil {
+			t.Fatalf("unmarshal alerts/config: %v", err)
+		}
+		if !getResp.Data.ChannelOffline.Enabled ||
+			!getResp.Data.AutomationFailures.Enabled ||
+			getResp.Data.AutomationFailures.Threshold != 3 ||
+			!getResp.Data.OutboxFailed.Enabled ||
+			!getResp.Data.WebhookDrop.Enabled ||
+			!getResp.Data.RepeatReminders {
+			t.Fatalf("unexpected default alerts/config: %+v", getResp.Data)
+		}
+
+		putRaw := func(raw string) *httptest.ResponseRecorder {
+			r := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPut, "/api/v1/notifications/alerts/config", strings.NewReader(raw))
+			req.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(r, req)
+			return r
+		}
+
+		validFive := `{"channelOffline":{"enabled":true},"automationFailures":{"enabled":true,"threshold":5},"outboxFailed":{"enabled":true},"webhookDrop":{"enabled":false},"repeatReminders":false}`
+		if rec = putRaw(validFive); rec.Code != http.StatusOK {
+			t.Fatalf("PUT alerts/config valid = %d (%s), want 200", rec.Code, rec.Body.String())
+		}
+
+		notifCfg := notificationConfigResp(model.NotificationConfigView{Config: model.DefaultNotificationConfig()}).Config
+		notifCfg.Desktop.Silent = true
+		notifBody, _ := json.Marshal(notifCfg)
+		rec = httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/notifications/config", bytes.NewReader(notifBody))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PUT /notifications/config = %d (%s), want 200", rec.Code, rec.Body.String())
+		}
+
+		gotAlert, err := notifySvc.AlertConfig(ctx)
+		if err != nil || gotAlert.AutomationFailures.Threshold != 5 || gotAlert.WebhookDrop.Enabled || gotAlert.RepeatReminders {
+			t.Fatalf("alert config mutated after PUT /notifications/config: (%+v, %v)", gotAlert, err)
+		}
+
+		allFalse := `{"channelOffline":{"enabled":false},"automationFailures":{"enabled":false,"threshold":1},"outboxFailed":{"enabled":false},"webhookDrop":{"enabled":false},"repeatReminders":false}`
+		if rec = putRaw(allFalse); rec.Code != http.StatusOK {
+			t.Fatalf("PUT alerts/config all-false = %d (%s), want 200", rec.Code, rec.Body.String())
+		}
+		gotNotif, err := notifySvc.Config(ctx)
+		if err != nil || !gotNotif.Desktop.Silent {
+			t.Fatalf("notifications.config mutated after PUT /notifications/alerts/config: (%+v, %v)", gotNotif, err)
+		}
+
+		invalidBodies := []struct {
+			name string
+			body string
+		}{
+			{"missing_webhookDrop", `{"channelOffline":{"enabled":true},"automationFailures":{"enabled":true,"threshold":3},"outboxFailed":{"enabled":true},"repeatReminders":true}`},
+			{"missing_nested_enabled", `{"channelOffline":{},"automationFailures":{"enabled":true,"threshold":3},"outboxFailed":{"enabled":true},"webhookDrop":{"enabled":true},"repeatReminders":true}`},
+			{"missing_threshold", `{"channelOffline":{"enabled":true},"automationFailures":{"enabled":true},"outboxFailed":{"enabled":true},"webhookDrop":{"enabled":true},"repeatReminders":true}`},
+			{"missing_repeatReminders", `{"channelOffline":{"enabled":true},"automationFailures":{"enabled":true,"threshold":3},"outboxFailed":{"enabled":true},"webhookDrop":{"enabled":true}}`},
+			{"null_nested_enabled", `{"channelOffline":{"enabled":null},"automationFailures":{"enabled":true,"threshold":3},"outboxFailed":{"enabled":true},"webhookDrop":{"enabled":true},"repeatReminders":true}`},
+			{"threshold_0", `{"channelOffline":{"enabled":true},"automationFailures":{"enabled":true,"threshold":0},"outboxFailed":{"enabled":true},"webhookDrop":{"enabled":true},"repeatReminders":true}`},
+			{"threshold_21", `{"channelOffline":{"enabled":true},"automationFailures":{"enabled":true,"threshold":21},"outboxFailed":{"enabled":true},"webhookDrop":{"enabled":true},"repeatReminders":true}`},
+		}
+		for _, tc := range invalidBodies {
+			if rec = putRaw(tc.body); rec.Code != http.StatusBadRequest {
+				t.Fatalf("PUT alerts/config %s = %d (%s), want 400", tc.name, rec.Code, rec.Body.String())
+			}
+		}
+
+		afterInvalid, err := notifySvc.AlertConfig(ctx)
+		if err != nil || afterInvalid.AutomationFailures.Threshold != 1 || afterInvalid.ChannelOffline.Enabled || afterInvalid.RepeatReminders {
+			t.Fatalf("invalid PUTs mutated saved alert config: (%+v, %v)", afterInvalid, err)
+		}
+	})
+}

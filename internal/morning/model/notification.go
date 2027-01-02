@@ -64,13 +64,99 @@ const NotificationOutboxAuthorID = "system:notify"
 
 // Notification retention and sanitization limits.
 const (
-	NotificationMaxDeliveries    = 200
-	NotificationDefaultPageLimit = 50
-	NotificationMaxTitleRunes    = 120
-	NotificationMaxSummaryRunes  = 300
-	NotificationMaxDedupKeyRunes = 128
-	NotificationMaxErrorRunes    = 200
+	NotificationMaxDeliveries                     = 200
+	NotificationDefaultPageLimit                  = 50
+	NotificationMaxTitleRunes                     = 120
+	NotificationMaxSummaryRunes                   = 300
+	NotificationMaxDedupKeyRunes                  = 128
+	NotificationMaxErrorRunes                     = 200
+	NotificationAutomationFailureThresholdMin     = 1
+	NotificationAutomationFailureThresholdMax     = 20
+	NotificationAutomationFailureThresholdDefault = 3
 )
+
+// NotificationAlertToggle configures whether a built-in operational alert kind is enabled.
+type NotificationAlertToggle struct {
+	Enabled bool `json:"enabled"`
+}
+
+// NotificationAutomationFailuresConfig configures the repeated automation failures alert kind.
+type NotificationAutomationFailuresConfig struct {
+	Enabled   bool `json:"enabled"`
+	Threshold int  `json:"threshold"`
+}
+
+// NotificationAlertConfig is the persisted settings["notifications.alert_config"] payload.
+type NotificationAlertConfig struct {
+	ChannelOffline     NotificationAlertToggle              `json:"channelOffline"`
+	AutomationFailures NotificationAutomationFailuresConfig `json:"automationFailures"`
+	OutboxFailed       NotificationAlertToggle              `json:"outboxFailed"`
+	WebhookDrop        NotificationAlertToggle              `json:"webhookDrop"`
+	RepeatReminders    bool                                 `json:"repeatReminders"`
+}
+
+// DefaultNotificationAlertConfig returns the default built-in alert condition settings:
+// all 4 kinds enabled, threshold 3, repeat reminders enabled.
+func DefaultNotificationAlertConfig() NotificationAlertConfig {
+	return NotificationAlertConfig{
+		ChannelOffline: NotificationAlertToggle{Enabled: true},
+		AutomationFailures: NotificationAutomationFailuresConfig{
+			Enabled:   true,
+			Threshold: NotificationAutomationFailureThresholdDefault,
+		},
+		OutboxFailed:    NotificationAlertToggle{Enabled: true},
+		WebhookDrop:     NotificationAlertToggle{Enabled: true},
+		RepeatReminders: true,
+	}
+}
+
+// KindEnabled reports whether the given operational alert kind is enabled.
+// Unknown kinds default to enabled so future alert types are not silently hidden.
+func (c NotificationAlertConfig) KindEnabled(kind string) bool {
+	switch kind {
+	case NotificationKindChannelOffline:
+		return c.ChannelOffline.Enabled
+	case NotificationKindAutomationFailures:
+		return c.AutomationFailures.Enabled
+	case NotificationKindOutboxFailed:
+		return c.OutboxFailed.Enabled
+	case NotificationKindWebhookDrop:
+		return c.WebhookDrop.Enabled
+	default:
+		return true
+	}
+}
+
+// DisabledKinds returns the built-in operational alert kinds currently disabled.
+func (c NotificationAlertConfig) DisabledKinds() []string {
+	var out []string
+	if !c.ChannelOffline.Enabled {
+		out = append(out, NotificationKindChannelOffline)
+	}
+	if !c.AutomationFailures.Enabled {
+		out = append(out, NotificationKindAutomationFailures)
+	}
+	if !c.OutboxFailed.Enabled {
+		out = append(out, NotificationKindOutboxFailed)
+	}
+	if !c.WebhookDrop.Enabled {
+		out = append(out, NotificationKindWebhookDrop)
+	}
+	return out
+}
+
+// Validate checks NotificationAlertConfig invariants.
+func (c NotificationAlertConfig) Validate() error {
+	if c.AutomationFailures.Threshold < NotificationAutomationFailureThresholdMin ||
+		c.AutomationFailures.Threshold > NotificationAutomationFailureThresholdMax {
+		return errors.ErrInvalidArgument.Newf(
+			"Automation failure threshold must be between %d and %d.",
+			NotificationAutomationFailureThresholdMin,
+			NotificationAutomationFailureThresholdMax,
+		)
+	}
+	return nil
+}
 
 // NotificationIMTarget selects a specific Channel and Session for IM reminder delivery.
 type NotificationIMTarget struct {

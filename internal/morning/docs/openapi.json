@@ -11594,6 +11594,53 @@
                 ],
                 "type": "object"
             },
+            "http.NotificationAlertConfigReq": {
+                "properties": {
+                    "automationFailures": {
+                        "$ref": "#/components/schemas/http.NotificationAutomationFailuresReq"
+                    },
+                    "channelOffline": {
+                        "$ref": "#/components/schemas/http.NotificationAlertToggleReq"
+                    },
+                    "outboxFailed": {
+                        "$ref": "#/components/schemas/http.NotificationAlertToggleReq"
+                    },
+                    "repeatReminders": {
+                        "type": "boolean"
+                    },
+                    "webhookDrop": {
+                        "$ref": "#/components/schemas/http.NotificationAlertToggleReq"
+                    }
+                },
+                "required": [
+                    "automationFailures",
+                    "channelOffline",
+                    "outboxFailed",
+                    "repeatReminders",
+                    "webhookDrop"
+                ],
+                "type": "object"
+            },
+            "http.NotificationAlertConfigResp": {
+                "properties": {
+                    "automationFailures": {
+                        "$ref": "#/components/schemas/http.NotificationAutomationFailuresDTO"
+                    },
+                    "channelOffline": {
+                        "$ref": "#/components/schemas/http.NotificationAlertToggleDTO"
+                    },
+                    "outboxFailed": {
+                        "$ref": "#/components/schemas/http.NotificationAlertToggleDTO"
+                    },
+                    "repeatReminders": {
+                        "type": "boolean"
+                    },
+                    "webhookDrop": {
+                        "$ref": "#/components/schemas/http.NotificationAlertToggleDTO"
+                    }
+                },
+                "type": "object"
+            },
             "http.NotificationAlertResp": {
                 "properties": {
                     "acknowledgedAt": {
@@ -11653,6 +11700,25 @@
                 },
                 "type": "object"
             },
+            "http.NotificationAlertToggleDTO": {
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "http.NotificationAlertToggleReq": {
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "enabled"
+                ],
+                "type": "object"
+            },
             "http.NotificationAlertsResp": {
                 "properties": {
                     "activeCount": {
@@ -11669,6 +11735,32 @@
                         "type": "integer"
                     }
                 },
+                "type": "object"
+            },
+            "http.NotificationAutomationFailuresDTO": {
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "threshold": {
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "http.NotificationAutomationFailuresReq": {
+                "properties": {
+                    "enabled": {
+                        "type": "boolean"
+                    },
+                    "threshold": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "enabled",
+                    "threshold"
+                ],
                 "type": "object"
             },
             "http.NotificationClearReq": {
@@ -23235,6 +23327,30 @@
                     },
                     "data": {
                         "$ref": "#/components/schemas/http.NotificationAckAllResp",
+                        "description": "Data is this endpoint's response data, omitted when absent."
+                    },
+                    "message": {
+                        "description": "Message is an optional result description.",
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "code"
+                ],
+                "type": "object"
+            },
+            "http.SuccessResp-http_NotificationAlertConfigResp": {
+                "properties": {
+                    "code": {
+                        "description": "Code is \"ok\" on success.",
+                        "enum": [
+                            "ok"
+                        ],
+                        "example": "ok",
+                        "type": "string"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/http.NotificationAlertConfigResp",
                         "description": "Data is this endpoint's response data, omitted when absent."
                     },
                     "message": {
@@ -50975,7 +51091,7 @@
         },
         "/api/v1/notifications/alerts/ack": {
             "post": {
-                "description": "Administrator only. Sets or clears acknowledgedAt to stop or resume 6h/24h repeat reminders without removing the alert.",
+                "description": "Administrator only. Sets or clears acknowledgedAt to stop or resume repeat reminders without removing the alert.",
                 "operationId": "ackNotificationAlert",
                 "requestBody": {
                     "content": {
@@ -51214,6 +51330,147 @@
                     }
                 ],
                 "summary": "Clear an operational alert",
+                "tags": [
+                    "System"
+                ]
+            }
+        },
+        "/api/v1/notifications/alerts/config": {
+            "get": {
+                "description": "Administrator only. Returns built-in operational alert toggles, consecutive automation failure threshold, and repeat reminder preference.",
+                "operationId": "getNotificationAlertConfig",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_NotificationAlertConfigResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator required"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Read failure"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Get alert condition configuration",
+                "tags": [
+                    "System"
+                ]
+            },
+            "put": {
+                "description": "Administrator only. Validates and saves built-in operational alert toggles, consecutive automation failure threshold (1-20), and repeat reminder preference.",
+                "operationId": "updateNotificationAlertConfig",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/http.NotificationAlertConfigReq",
+                                "description": "Built-in alert condition configuration",
+                                "summary": "body"
+                            }
+                        }
+                    },
+                    "description": "Built-in alert condition configuration",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.SuccessResp-http_NotificationAlertConfigResp"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid configuration"
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Invalid credentials"
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Administrator required"
+                    },
+                    "default": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/http.Response"
+                                }
+                            }
+                        },
+                        "description": "Save failure"
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    },
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "summary": "Update alert condition configuration",
                 "tags": [
                     "System"
                 ]

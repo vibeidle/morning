@@ -23,7 +23,6 @@ const (
 	outboxGlobalDedupKey = "ops:outbox_failed:global"
 	backoffFirstDelay    = 6 * time.Hour
 	backoffRepeatDelay   = 24 * time.Hour
-	consecutiveFailMin   = 3
 )
 
 func channelOfflineKey(id string) string      { return "ops:channel_offline:" + id }
@@ -157,50 +156,141 @@ func (s *Service) handleRunFinished(ctx context.Context, ev event.Event) {
 	key := automationFailureKey(payload.AutomationID)
 	switch payload.Status {
 	case "succeeded":
+		s.rulesMu.Lock()
 		s.deleteClearWatermark(ctx, payload.AutomationID)
+		s.rulesMu.Unlock()
 		s.resolveOpsState(ctx, key, true)
 	case "failed":
-		watermark := s.automationClearWatermark(ctx, payload.AutomationID)
-		consec, err := s.store.CountConsecutiveFailedAutomationAssignments(ctx, base.TaskID(payload.AutomationID), watermark)
-		if err != nil || consec < consecutiveFailMin {
-			return
-		}
-		autoName := payload.AutomationID
-		if auto, err := s.store.Automation(ctx, base.TaskID(payload.AutomationID)); err == nil && strings.TrimSpace(auto.Name) != "" {
-			autoName = strings.TrimSpace(auto.Name)
-		}
-		now := s.now()
-		title := model.SanitizeNotificationText(fmt.Sprintf("%s failed %d times in a row", autoName, consec), model.NotificationMaxTitleRunes)
-		summary := model.SanitizeNotificationText(fmt.Sprintf("%s failed %d consecutive runs", autoName, consec), model.NotificationMaxSummaryRunes)
-		state := model.NotificationState{
-			DedupKey:         key,
-			FaultDomain:      automationDomain(payload.AutomationID),
-			Kind:             model.NotificationKindAutomationFailures,
-			SourceID:         payload.AutomationID,
-			SourceName:       autoName,
-			Title:            title,
-			Summary:          summary,
-			Link:             fmt.Sprintf("/automations/%s", payload.AutomationID),
-			OccurrenceCount:  consec,
-			SuppressedCount:  0,
-			FirstTriggeredAt: now,
-			LastOccurredAt:   now,
-			UpdatedAt:        now,
-		}
-		_, created, err := s.store.CreateNotificationStateIfAbsent(ctx, state)
+		s.rulesMu.Lock()
+		threshold := s.effectiveAlertConfig(ctx).AutomationFailures.Threshold
+		changed, createdKey, err := s.evaluateAutomationFailureAlertLocked(ctx, payload.AutomationID, "", threshold, false)
+		s.rulesMu.Unlock()
 		if err != nil {
-			xlog.WithError(zerolog.Ctx(ctx).Warn().Str("automationID", payload.AutomationID), err).Msg("Failed to activate automation failure alert")
+			xlog.WithError(zerolog.Ctx(ctx).Warn().Str("automationID", payload.AutomationID), err).Msg("Failed to evaluate automation failure alert")
 			return
 		}
-		if !created {
-			if _, err := s.store.UpdateNotificationStateObservation(ctx, key, autoName, title, summary, consec, now, now); err != nil {
-				return
-			}
-			s.publishHealth(ctx)
+		if !changed {
 			return
 		}
 		s.publishHealth(ctx)
-		s.enqueueAlertBurst(ctx, state.DedupKey)
+		if createdKey != "" {
+			s.enqueueAlertBurst(ctx, createdKey)
+		}
+	}
+}
+
+// evaluateAutomationFailureAlertLocked evaluates one automation's consecutive failure count against threshold.
+// Caller must hold s.rulesMu. When pruneBelowThreshold is true (alert config save path), any existing alert
+// below threshold is silently removed without sending a recovery notice or recording a clear watermark.
+func (s *Service) evaluateAutomationFailureAlertLocked(
+	ctx context.Context,
+	automationID string,
+	automationName string,
+	threshold int,
+	pruneBelowThreshold bool,
+) (changed bool, createdKey string, err error) {
+	if automationID == "" || s.store == nil {
+		return false, "", nil
+	}
+	if threshold < model.NotificationAutomationFailureThresholdMin {
+		threshold = model.NotificationAutomationFailureThresholdDefault
+	}
+	key := automationFailureKey(automationID)
+	watermark := s.automationClearWatermark(ctx, automationID)
+	consec, err := s.store.CountConsecutiveFailedAutomationAssignments(ctx, base.TaskID(automationID), watermark)
+	if err != nil {
+		return false, "", err
+	}
+	if consec < threshold {
+		if !pruneBelowThreshold {
+			return false, "", nil
+		}
+		s.removeFromAlertBurst(key)
+		_, deleted, delErr := s.store.DeleteNotificationState(ctx, key)
+		return deleted, "", delErr
+	}
+
+	autoName := strings.TrimSpace(automationName)
+	if autoName == "" {
+		autoName = automationID
+		if auto, autoErr := s.store.Automation(ctx, base.TaskID(automationID)); autoErr == nil && strings.TrimSpace(auto.Name) != "" {
+			autoName = strings.TrimSpace(auto.Name)
+		}
+	}
+	now := s.now()
+	occurredAt := now
+	if pruneBelowThreshold {
+		if recent, recErr := s.store.RecentNonCanceledTerminalAutomationAssignments(ctx, base.TaskID(automationID), watermark, 1); recErr == nil && len(recent) > 0 && !recent[0].FinishedAt.IsZero() {
+			occurredAt = recent[0].FinishedAt.UTC()
+		}
+	}
+	title := model.SanitizeNotificationText(fmt.Sprintf("%s failed %d times in a row", autoName, consec), model.NotificationMaxTitleRunes)
+	summary := model.SanitizeNotificationText(fmt.Sprintf("%s failed %d consecutive runs", autoName, consec), model.NotificationMaxSummaryRunes)
+	state := model.NotificationState{
+		DedupKey:         key,
+		FaultDomain:      automationDomain(automationID),
+		Kind:             model.NotificationKindAutomationFailures,
+		SourceID:         automationID,
+		SourceName:       autoName,
+		Title:            title,
+		Summary:          summary,
+		Link:             fmt.Sprintf("/automations/%s", automationID),
+		OccurrenceCount:  consec,
+		SuppressedCount:  0,
+		FirstTriggeredAt: now,
+		LastOccurredAt:   occurredAt,
+		UpdatedAt:        now,
+	}
+	existing, created, err := s.store.CreateNotificationStateIfAbsent(ctx, state)
+	if err != nil {
+		return false, "", err
+	}
+	if !created {
+		if pruneBelowThreshold && existing.OccurrenceCount == consec && existing.SourceName == autoName && existing.Title == title && existing.Summary == summary {
+			return false, "", nil
+		}
+		updated, updErr := s.store.UpdateNotificationStateObservation(ctx, key, autoName, title, summary, consec, occurredAt, now)
+		return updated, "", updErr
+	}
+	return true, state.DedupKey, nil
+}
+
+// reconcileAutomationFailuresForConfigLocked re-evaluates all effectively enabled automations
+// (rule enabled and owning bot enabled, matching reconcileOpsState) against threshold. Caller must hold s.rulesMu.
+func (s *Service) reconcileAutomationFailuresForConfigLocked(ctx context.Context, threshold int) {
+	if s.store == nil {
+		return
+	}
+	autos, err := s.store.ListAllAutomations(ctx)
+	if err != nil {
+		xlog.WithError(zerolog.Ctx(ctx).Warn(), err).Msg("Failed to list automations during alert config update")
+		return
+	}
+	botEnabled := map[base.BotID]bool{}
+	for _, auto := range autos {
+		if ctx.Err() != nil {
+			return
+		}
+		if !auto.Enabled {
+			continue
+		}
+		if auto.BotID != "" {
+			bid := base.BotID(auto.BotID)
+			enabled, cached := botEnabled[bid]
+			if !cached {
+				enabled = true
+				if bot, botErr := s.store.Bot(ctx, bid); botErr == nil && !bot.Enabled {
+					enabled = false
+				}
+				botEnabled[bid] = enabled
+			}
+			if !enabled {
+				continue
+			}
+		}
+		if _, _, evalErr := s.evaluateAutomationFailureAlertLocked(ctx, string(auto.ID), auto.Name, threshold, true); evalErr != nil {
+			xlog.WithError(zerolog.Ctx(ctx).Warn().Str("automationID", string(auto.ID)), evalErr).Msg("Failed to re-evaluate automation failure alert on config update")
+		}
 	}
 }
 
@@ -223,7 +313,7 @@ func (s *Service) handleOutboxFinished(ctx context.Context, ev event.Event) {
 	if ordinaryFailed <= 0 {
 		return
 	}
-	if singleChannelID != "" {
+	if singleChannelID != "" && s.effectiveAlertConfig(ctx).ChannelOffline.Enabled {
 		if _, suppressed, err := s.store.IncrementNotificationStateSuppressed(ctx, channelOfflineKey(singleChannelID), 1, s.now()); err == nil && suppressed {
 			s.publishHealth(ctx)
 			return
@@ -327,6 +417,7 @@ func (s *Service) FlushOutboxWindow(ctx context.Context) {
 	}
 
 	now := s.now()
+	alertCfg := s.effectiveAlertConfig(ctx)
 	for key, batch := range batches {
 		clearedAt := clearedSnapshot[key]
 		candidateIDs := make([]string, 0, len(batch.outboxIDs))
@@ -361,7 +452,7 @@ func (s *Service) FlushOutboxWindow(ctx context.Context) {
 		if validCount == 0 {
 			continue
 		}
-		if batch.channelID != "" {
+		if batch.channelID != "" && alertCfg.ChannelOffline.Enabled {
 			if _, suppressed, err := s.store.IncrementNotificationStateSuppressed(ctx, channelOfflineKey(batch.channelID), validCount, maxArrived); err == nil && suppressed {
 				s.publishHealth(ctx)
 				continue
@@ -421,10 +512,16 @@ func (s *Service) FlushOutboxWindow(ctx context.Context) {
 		if err != nil || !found {
 			continue
 		}
-		shouldNotify := updated.AcknowledgedAt == nil &&
-			(updated.LastNotifiedAt == nil || now.Sub(*updated.LastNotifiedAt) >= backoffRepeatDelay)
+		canRepeat := alertCfg.RepeatReminders && updated.LastNotifiedAt != nil && now.Sub(*updated.LastNotifiedAt) >= backoffRepeatDelay
+		shouldNotify := alertCfg.KindEnabled(model.NotificationKindOutboxFailed) &&
+			updated.AcknowledgedAt == nil &&
+			(updated.LastNotifiedAt == nil || canRepeat)
 		if shouldNotify {
-			s.emitSingleAlert(ctx, updated, model.NotificationAlertEventReminder, now)
+			eventType := model.NotificationAlertEventReminder
+			if updated.LastNotifiedAt == nil {
+				eventType = model.NotificationAlertEventTriggered
+			}
+			s.emitSingleAlert(ctx, updated, eventType, now)
 		}
 		s.publishHealth(ctx)
 	}
@@ -507,29 +604,28 @@ func (s *Service) OnWebhookDropAcked(ctx context.Context, webhookID base.Webhook
 }
 
 func (s *Service) enqueueAlertBurst(ctx context.Context, dedupKey string) {
-	if s.burstWindow <= 0 {
-		s.mu.Lock()
-		if s.closed {
-			s.mu.Unlock()
-			return
-		}
-		if !s.alertBurstSet[dedupKey] {
-			s.alertBurstSet[dedupKey] = true
-			s.alertBurstKeys = append(s.alertBurstKeys, dedupKey)
-		}
-		s.mu.Unlock()
-		s.FlushAlertBurst(ctx)
+	s.enqueueAlertBurstBatch(ctx, []string{dedupKey})
+}
+
+func (s *Service) enqueueAlertBurstBatch(ctx context.Context, dedupKeys []string) {
+	if len(dedupKeys) == 0 {
 		return
 	}
-
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return
 	}
-	if !s.alertBurstSet[dedupKey] {
-		s.alertBurstSet[dedupKey] = true
-		s.alertBurstKeys = append(s.alertBurstKeys, dedupKey)
+	for _, dedupKey := range dedupKeys {
+		if dedupKey != "" && !s.alertBurstSet[dedupKey] {
+			s.alertBurstSet[dedupKey] = true
+			s.alertBurstKeys = append(s.alertBurstKeys, dedupKey)
+		}
+	}
+	if s.burstWindow <= 0 {
+		s.mu.Unlock()
+		s.FlushAlertBurst(ctx)
+		return
 	}
 	if !s.disableTimers && s.burstTimer == nil && s.started {
 		runCtx := s.ctx
@@ -556,10 +652,11 @@ func (s *Service) FlushAlertBurst(ctx context.Context) {
 		return
 	}
 
+	alertCfg := s.effectiveAlertConfig(ctx)
 	active := make([]model.NotificationState, 0, len(keys))
 	for _, k := range keys {
 		st, err := s.store.NotificationState(ctx, k)
-		if err != nil || st.AcknowledgedAt != nil {
+		if err != nil || st.AcknowledgedAt != nil || !alertCfg.KindEnabled(st.Kind) {
 			continue
 		}
 		active = append(active, st)
@@ -635,6 +732,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	alertCfg := s.effectiveAlertConfig(ctx)
 	due := make([]model.NotificationState, 0)
 	for _, st := range states {
 		if ctx.Err() != nil {
@@ -647,6 +745,12 @@ func (s *Service) Sweep(ctx context.Context) error {
 			continue
 		}
 		if st.AcknowledgedAt != nil {
+			continue
+		}
+		if !alertCfg.KindEnabled(st.Kind) {
+			continue
+		}
+		if !alertCfg.RepeatReminders && st.LastNotifiedAt != nil {
 			continue
 		}
 		lastRef := st.FirstTriggeredAt
@@ -856,6 +960,9 @@ func (s *Service) resolveOpsState(ctx context.Context, dedupKey string, sendReco
 	}
 	s.publishHealth(ctx)
 	if !sendRecovery || (prev.LastNotifiedAt == nil && prev.SuppressedCount <= 0) {
+		return
+	}
+	if !s.effectiveAlertConfig(ctx).KindEnabled(prev.Kind) {
 		return
 	}
 	summary := "Fault recovered"

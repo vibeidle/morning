@@ -94,6 +94,113 @@ func TestNotificationStateCRUD(t *testing.T) {
 	})
 }
 
+func TestAckAllNotificationStatesExcludingKinds(t *testing.T) {
+	t.Parallel()
+	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {
+		ctx := t.Context()
+		t0 := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+
+		seeds := []model.NotificationState{
+			{
+				DedupKey:         "ops:channel_offline:ch_1",
+				FaultDomain:      "channel:ch_1",
+				Kind:             model.NotificationKindChannelOffline,
+				SourceID:         "ch_1",
+				SourceName:       "bot-1",
+				Title:            "bot-1 is offline",
+				OccurrenceCount:  1,
+				FirstTriggeredAt: t0,
+				LastOccurredAt:   t0,
+				UpdatedAt:        t0,
+			},
+			{
+				DedupKey:         "ops:automation_failures:tsk_1",
+				FaultDomain:      "automation:tsk_1",
+				Kind:             model.NotificationKindAutomationFailures,
+				SourceID:         "tsk_1",
+				SourceName:       "daily-rule",
+				Title:            "daily-rule failed 3 times in a row",
+				OccurrenceCount:  3,
+				FirstTriggeredAt: t0.Add(time.Minute),
+				LastOccurredAt:   t0.Add(time.Minute),
+				UpdatedAt:        t0.Add(time.Minute),
+			},
+			{
+				DedupKey:         "ops:outbox_failed:ch_2",
+				FaultDomain:      "channel:ch_2",
+				Kind:             model.NotificationKindOutboxFailed,
+				SourceID:         "ch_2",
+				SourceName:       "slack-ops",
+				Title:            "2 messages failed to send",
+				OccurrenceCount:  2,
+				FirstTriggeredAt: t0.Add(2 * time.Minute),
+				LastOccurredAt:   t0.Add(2 * time.Minute),
+				UpdatedAt:        t0.Add(2 * time.Minute),
+			},
+			{
+				DedupKey:         "ops:webhook_drop:wh_1",
+				FaultDomain:      "webhook:wh_1",
+				Kind:             model.NotificationKindWebhookDrop,
+				SourceID:         "wh_1",
+				SourceName:       "relay",
+				Title:            "relay dropped 5 events",
+				OccurrenceCount:  5,
+				FirstTriggeredAt: t0.Add(3 * time.Minute),
+				LastOccurredAt:   t0.Add(3 * time.Minute),
+				UpdatedAt:        t0.Add(3 * time.Minute),
+			},
+			{
+				DedupKey:         "ops:future_kind:x_1",
+				FaultDomain:      "future:x_1",
+				Kind:             "future_kind",
+				SourceID:         "x_1",
+				SourceName:       "future",
+				Title:            "future alert",
+				OccurrenceCount:  1,
+				FirstTriggeredAt: t0.Add(4 * time.Minute),
+				LastOccurredAt:   t0.Add(4 * time.Minute),
+				UpdatedAt:        t0.Add(4 * time.Minute),
+			},
+		}
+		for _, st := range seeds {
+			if _, created, err := store.CreateNotificationStateIfAbsent(ctx, st); err != nil || !created {
+				t.Fatalf("seed %s: (%v, %v)", st.DedupKey, created, err)
+			}
+		}
+
+		ackTime := t0.Add(10 * time.Minute)
+		count, err := store.AckAllNotificationStates(ctx, ackTime, model.NotificationKindChannelOffline, model.NotificationKindOutboxFailed)
+		if err != nil || count != 3 {
+			t.Fatalf("AckAllNotificationStates(excluding channel_offline, outbox_failed) = (%d, %v), want 3", count, err)
+		}
+
+		for _, key := range []string{"ops:channel_offline:ch_1", "ops:outbox_failed:ch_2"} {
+			row, err := store.NotificationState(ctx, key)
+			if err != nil {
+				t.Fatalf("NotificationState(%s): %v", key, err)
+			}
+			if row.AcknowledgedAt != nil {
+				t.Fatalf("%s was wrongly acknowledged: %v", key, row.AcknowledgedAt)
+			}
+		}
+		for _, key := range []string{"ops:automation_failures:tsk_1", "ops:webhook_drop:wh_1", "ops:future_kind:x_1"} {
+			row, err := store.NotificationState(ctx, key)
+			if err != nil {
+				t.Fatalf("NotificationState(%s): %v", key, err)
+			}
+			if row.AcknowledgedAt == nil || !row.AcknowledgedAt.Equal(ackTime) {
+				t.Fatalf("%s acknowledged_at = %v, want %v", key, row.AcknowledgedAt, ackTime)
+			}
+		}
+
+		ackTime2 := t0.Add(20 * time.Minute)
+		count2, err := store.AckAllNotificationStates(ctx, ackTime2)
+		if err != nil || count2 != 2 {
+			t.Fatalf("AckAllNotificationStates(no exclusions) = (%d, %v), want 2", count2, err)
+		}
+	})
+}
+
 func TestNotificationDeliveriesBoundedAndPaginated(t *testing.T) {
 	t.Parallel()
 	dbtest.Run(t, func(t *testing.T, store *db.Store, _ *database.Handle) {

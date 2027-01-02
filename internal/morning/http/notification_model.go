@@ -101,6 +101,46 @@ type NotificationAlertsResp struct {
 	Items               []NotificationAlertResp `json:"items"`
 }
 
+// NotificationAlertToggleReq configures whether a built-in operational alert kind is enabled.
+type NotificationAlertToggleReq struct {
+	Enabled *bool `json:"enabled" binding:"required"`
+}
+
+// NotificationAutomationFailuresReq configures the repeated automation failures alert kind.
+type NotificationAutomationFailuresReq struct {
+	Enabled   *bool `json:"enabled" binding:"required"`
+	Threshold *int  `json:"threshold" binding:"required"`
+}
+
+// NotificationAlertConfigReq is the full request body for PUT /api/v1/notifications/alerts/config.
+type NotificationAlertConfigReq struct {
+	ChannelOffline     *NotificationAlertToggleReq        `json:"channelOffline" binding:"required"`
+	AutomationFailures *NotificationAutomationFailuresReq `json:"automationFailures" binding:"required"`
+	OutboxFailed       *NotificationAlertToggleReq        `json:"outboxFailed" binding:"required"`
+	WebhookDrop        *NotificationAlertToggleReq        `json:"webhookDrop" binding:"required"`
+	RepeatReminders    *bool                              `json:"repeatReminders" binding:"required"`
+}
+
+// NotificationAlertToggleDTO represents an enabled toggle in alert condition responses.
+type NotificationAlertToggleDTO struct {
+	Enabled bool `json:"enabled"`
+}
+
+// NotificationAutomationFailuresDTO represents repeated automation failure alert settings in responses.
+type NotificationAutomationFailuresDTO struct {
+	Enabled   bool `json:"enabled"`
+	Threshold int  `json:"threshold"`
+}
+
+// NotificationAlertConfigResp is returned by GET and PUT /api/v1/notifications/alerts/config.
+type NotificationAlertConfigResp struct {
+	ChannelOffline     NotificationAlertToggleDTO        `json:"channelOffline"`
+	AutomationFailures NotificationAutomationFailuresDTO `json:"automationFailures"`
+	OutboxFailed       NotificationAlertToggleDTO        `json:"outboxFailed"`
+	WebhookDrop        NotificationAlertToggleDTO        `json:"webhookDrop"`
+	RepeatReminders    bool                              `json:"repeatReminders"`
+}
+
 // NotificationAckReq is the request body for POST /api/v1/notifications/alerts/ack.
 type NotificationAckReq struct {
 	DedupKey     string `json:"dedupKey" binding:"required"`
@@ -248,6 +288,44 @@ func notificationConfigResp(v model.NotificationConfigView) NotificationConfigRe
 		}
 	}
 	return resp
+}
+
+func notificationAlertConfigFromReq(req NotificationAlertConfigReq) model.NotificationAlertConfig {
+	return model.NotificationAlertConfig{
+		ChannelOffline: model.NotificationAlertToggle{
+			Enabled: *req.ChannelOffline.Enabled,
+		},
+		AutomationFailures: model.NotificationAutomationFailuresConfig{
+			Enabled:   *req.AutomationFailures.Enabled,
+			Threshold: *req.AutomationFailures.Threshold,
+		},
+		OutboxFailed: model.NotificationAlertToggle{
+			Enabled: *req.OutboxFailed.Enabled,
+		},
+		WebhookDrop: model.NotificationAlertToggle{
+			Enabled: *req.WebhookDrop.Enabled,
+		},
+		RepeatReminders: *req.RepeatReminders,
+	}
+}
+
+func notificationAlertConfigResp(cfg model.NotificationAlertConfig) NotificationAlertConfigResp {
+	return NotificationAlertConfigResp{
+		ChannelOffline: NotificationAlertToggleDTO{
+			Enabled: cfg.ChannelOffline.Enabled,
+		},
+		AutomationFailures: NotificationAutomationFailuresDTO{
+			Enabled:   cfg.AutomationFailures.Enabled,
+			Threshold: cfg.AutomationFailures.Threshold,
+		},
+		OutboxFailed: NotificationAlertToggleDTO{
+			Enabled: cfg.OutboxFailed.Enabled,
+		},
+		WebhookDrop: NotificationAlertToggleDTO{
+			Enabled: cfg.WebhookDrop.Enabled,
+		},
+		RepeatReminders: cfg.RepeatReminders,
+	}
 }
 
 func notificationAlertResp(a model.NotificationAlert) NotificationAlertResp {

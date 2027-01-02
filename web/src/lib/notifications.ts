@@ -1,5 +1,5 @@
 import { queryOptions, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { client, unwrap, type Schemas } from "@/lib/api";
 import { hasLocalAdministrator, testDesktopNotification } from "@/lib/bridge";
 import { useEvents } from "@/lib/events";
@@ -13,6 +13,8 @@ export type NotificationIMTargetDTO = Schemas["http.NotificationIMTargetDTO"];
 export type NotificationIMTargetInfo = Schemas["http.NotificationIMTargetInfoResp"];
 export type NotificationAlertResp = Schemas["http.NotificationAlertResp"];
 export type NotificationAlertsResp = Schemas["http.NotificationAlertsResp"];
+export type NotificationAlertConfigResp = Schemas["http.NotificationAlertConfigResp"];
+export type NotificationAlertConfigReq = Schemas["http.NotificationAlertConfigReq"];
 export type NotificationAckAllResp = Schemas["http.NotificationAckAllResp"];
 export type NotificationClearResp = Schemas["http.NotificationClearResp"];
 export type NotificationDeliveryResp = Schemas["http.NotificationDeliveryResp"];
@@ -36,9 +38,20 @@ export const DEFAULT_NOTIFICATION_CONFIG: NotificationConfigDTO = {
   },
 };
 
+export const DEFAULT_ALERT_CONFIG: NotificationAlertConfigReq = {
+  channelOffline: { enabled: true },
+  automationFailures: { enabled: true, threshold: 3 },
+  outboxFailed: { enabled: true },
+  webhookDrop: { enabled: true },
+  repeatReminders: true,
+};
+
+export const ALERT_THRESHOLD_PRESETS = [1, 2, 3, 5, 10] as const;
+
 export const notificationKeys = {
   all: ["notifications"] as const,
   config: () => [...notificationKeys.all, "config"] as const,
+  alertConfig: () => [...notificationKeys.all, "alertConfig"] as const,
   alerts: () => [...notificationKeys.all, "alerts"] as const,
   deliveries: () => [...notificationKeys.all, "deliveries"] as const,
 };
@@ -48,6 +61,14 @@ export function notificationConfigQuery() {
     queryKey: notificationKeys.config(),
     queryFn: async () =>
       unwrap<NotificationConfigResp>(client.GET("/api/v1/notifications/config")),
+  });
+}
+
+export function notificationAlertConfigQuery() {
+  return queryOptions({
+    queryKey: notificationKeys.alertConfig(),
+    queryFn: async () =>
+      unwrap<NotificationAlertConfigResp>(client.GET("/api/v1/notifications/alerts/config")),
   });
 }
 
@@ -75,6 +96,14 @@ export async function fetchNotificationDeliveries(beforeID?: string, limit = 50)
 export async function updateNotificationConfig(body: NotificationConfigDTO): Promise<NotificationConfigResp> {
   return unwrap<NotificationConfigResp>(
     client.PUT("/api/v1/notifications/config", { body }),
+  );
+}
+
+export async function updateNotificationAlertConfig(
+  body: NotificationAlertConfigReq,
+): Promise<NotificationAlertConfigResp> {
+  return unwrap<NotificationAlertConfigResp>(
+    client.PUT("/api/v1/notifications/alerts/config", { body }),
   );
 }
 
@@ -128,6 +157,31 @@ export function useNotificationHealthEvents(enabled = true) {
     },
     enabled,
   );
+}
+
+export function useAlertConditionsFooterEffects(
+  showFooter: boolean,
+  headingRef: { current: HTMLHeadingElement | null },
+  errorMessageText: string | undefined,
+  errorRef: { current: HTMLParagraphElement | null },
+) {
+  const prevShowFooterRef = useRef(false);
+  useEffect(() => {
+    const wasVisible = prevShowFooterRef.current;
+    prevShowFooterRef.current = showFooter;
+    if (wasVisible && !showFooter) {
+      const active = document.activeElement;
+      if (!active || active === document.body) {
+        headingRef.current?.focus();
+      }
+    }
+  }, [headingRef, showFooter]);
+
+  useEffect(() => {
+    if (errorMessageText) {
+      errorRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [errorMessageText, errorRef]);
 }
 
 export function useMinuteTick(enabled = true): number {
@@ -229,4 +283,52 @@ export function cloneNotificationConfig(cfg?: NotificationConfigDTO): Notificati
       },
     },
   };
+}
+
+export function cloneAlertConfig(cfg?: NotificationAlertConfigResp | NotificationAlertConfigReq): NotificationAlertConfigReq {
+  const rawThreshold = cfg?.automationFailures?.threshold;
+  const threshold =
+    typeof rawThreshold === "number" && Number.isInteger(rawThreshold) && rawThreshold >= 1 && rawThreshold <= 20
+      ? rawThreshold
+      : DEFAULT_ALERT_CONFIG.automationFailures.threshold;
+  return {
+    channelOffline: { enabled: cfg?.channelOffline?.enabled ?? true },
+    automationFailures: {
+      enabled: cfg?.automationFailures?.enabled ?? true,
+      threshold,
+    },
+    outboxFailed: { enabled: cfg?.outboxFailed?.enabled ?? true },
+    webhookDrop: { enabled: cfg?.webhookDrop?.enabled ?? true },
+    repeatReminders: cfg?.repeatReminders ?? true,
+  };
+}
+
+export function isSameAlertConfig(a: NotificationAlertConfigReq, b: NotificationAlertConfigReq): boolean {
+  return (
+    a.channelOffline.enabled === b.channelOffline.enabled &&
+    a.automationFailures.enabled === b.automationFailures.enabled &&
+    a.automationFailures.threshold === b.automationFailures.threshold &&
+    a.outboxFailed.enabled === b.outboxFailed.enabled &&
+    a.webhookDrop.enabled === b.webhookDrop.enabled &&
+    a.repeatReminders === b.repeatReminders
+  );
+}
+
+export function countDisabledAlertTypes(cfg: NotificationAlertConfigReq): number {
+  let count = 0;
+  if (!cfg.channelOffline.enabled) count++;
+  if (!cfg.automationFailures.enabled) count++;
+  if (!cfg.outboxFailed.enabled) count++;
+  if (!cfg.webhookDrop.enabled) count++;
+  return count;
+}
+
+export function alertThresholdOptions(...extra: number[]): number[] {
+  const set = new Set<number>(ALERT_THRESHOLD_PRESETS);
+  for (const value of extra) {
+    if (Number.isInteger(value) && value >= 1 && value <= 20) {
+      set.add(value);
+    }
+  }
+  return Array.from(set).sort((a, b) => a - b);
 }

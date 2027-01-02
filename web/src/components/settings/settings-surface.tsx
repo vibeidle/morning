@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
-import { Bell, Boxes, Cable, ChevronRight, CircleAlert, Globe, HardDrive, Info, Puzzle, SlidersHorizontal, Wrench, type LucideIcon } from "lucide-react";
+import { Bell, Boxes, Cable, ChevronRight, Globe, HardDrive, Info, Puzzle, SlidersHorizontal, Wrench, type LucideIcon } from "lucide-react";
 import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { RegisterSubnavToggleContext, LibraryCrumbsContext, type BreadcrumbSegment } from "@/components/layout/page";
 import { settingsLeaf, settingsLinks, type SettingsLeaf } from "@/components/settings/settings-context";
@@ -53,8 +53,7 @@ type Group = { id: string; label: () => string; icon: LucideIcon; children: [Set
 type Entry = Group | { leaf: SettingsLeaf; icon: LucideIcon };
 const entries: Entry[] = [
   { leaf: "general", icon: SlidersHorizontal },
-  { leaf: "alerts", icon: CircleAlert },
-  { leaf: "notifications", icon: Bell },
+  { id: "alerts-notifications", label: () => shellText("ShellAlertsNotifications"), icon: Bell, children: ["alerts", "notifications"] },
   { id: "network", label: () => shellText("ShellNetwork"), icon: Globe, children: ["gateway", "apikeys", "remotes", "webhooks"] },
   { leaf: "channels", icon: Cable },
   { leaf: "storage", icon: HardDrive },

@@ -103,6 +103,7 @@ type Service struct {
 
 	mu              sync.Mutex
 	outboxFlushMu   sync.Mutex
+	rulesMu         sync.Mutex
 	watermarkMu     sync.Mutex
 	started         bool
 	closed          bool
@@ -321,6 +322,83 @@ func (s *Service) Config(ctx context.Context) (model.NotificationConfig, error) 
 	return cfg, nil
 }
 
+// AlertConfig loads persisted built-in operational alert conditions from settings["notifications.alert_config"].
+// Missing fields inherit defaults; missing keys, corrupt JSON, or out-of-range values return full defaults
+// (logging a warning for corrupt or out-of-range values); database read errors are returned to callers.
+func (s *Service) AlertConfig(ctx context.Context) (model.NotificationAlertConfig, error) {
+	cfg := model.DefaultNotificationAlertConfig()
+	if s.store == nil {
+		return cfg, nil
+	}
+	raw, err := s.store.SettingValue(ctx, model.SettingNotificationsAlertConfig)
+	if err != nil {
+		if errors.Is(err, errors.ErrNotFound) {
+			return cfg, nil
+		}
+		return cfg, err
+	}
+	if strings.TrimSpace(raw) == "" {
+		return cfg, nil
+	}
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		xlog.WithError(zerolog.Ctx(ctx).Warn(), err).Msg("Corrupt notifications.alert_config JSON; falling back to defaults")
+		return model.DefaultNotificationAlertConfig(), nil
+	}
+	if err := cfg.Validate(); err != nil {
+		xlog.WithError(zerolog.Ctx(ctx).Warn(), err).Msg("Out-of-range notifications.alert_config; falling back to defaults")
+		return model.DefaultNotificationAlertConfig(), nil
+	}
+	return cfg, nil
+}
+
+func (s *Service) effectiveAlertConfig(ctx context.Context) model.NotificationAlertConfig {
+	cfg, err := s.AlertConfig(ctx)
+	if err != nil {
+		xlog.WithError(zerolog.Ctx(ctx).Warn(), err).Msg("Failed to read notifications.alert_config; falling back to defaults")
+		return model.DefaultNotificationAlertConfig()
+	}
+	return cfg
+}
+
+// UpdateAlertConfig validates and saves built-in alert conditions, immediately re-evaluates enabled automation
+// failure alerts against the new threshold, enqueues enabled unnotified unacknowledged alerts into the burst queue,
+// and publishes a fresh system.notification_health snapshot.
+func (s *Service) UpdateAlertConfig(ctx context.Context, cfg model.NotificationAlertConfig) (model.NotificationAlertConfig, error) {
+	if err := cfg.Validate(); err != nil {
+		return model.NotificationAlertConfig{}, err
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return model.NotificationAlertConfig{}, err
+	}
+
+	s.rulesMu.Lock()
+	if err := s.store.SetSetting(ctx, model.SettingNotificationsAlertConfig, string(raw), "Built-in operational alert conditions"); err != nil {
+		s.rulesMu.Unlock()
+		return model.NotificationAlertConfig{}, err
+	}
+
+	s.reconcileAutomationFailuresForConfigLocked(ctx, cfg.AutomationFailures.Threshold)
+
+	var enqueueKeys []string
+	if states, listErr := s.store.ListNotificationStates(ctx); listErr != nil {
+		xlog.WithError(zerolog.Ctx(ctx).Warn(), listErr).Msg("Failed to list notification states after alert config update")
+	} else {
+		for _, st := range states {
+			if cfg.KindEnabled(st.Kind) && st.AcknowledgedAt == nil && st.LastNotifiedAt == nil {
+				enqueueKeys = append(enqueueKeys, st.DedupKey)
+			}
+		}
+	}
+	s.rulesMu.Unlock()
+
+	if len(enqueueKeys) > 0 {
+		s.enqueueAlertBurstBatch(ctx, enqueueKeys)
+	}
+	s.publishHealth(ctx)
+	return cfg, nil
+}
+
 // ConfigView returns the consumer configuration together with desktop capability and resolved IM target metadata.
 func (s *Service) ConfigView(ctx context.Context) (model.NotificationConfigView, error) {
 	cfg, err := s.Config(ctx)
@@ -431,16 +509,20 @@ func (s *Service) validateIMTarget(ctx context.Context, target model.Notificatio
 	return nil
 }
 
-// Alerts returns the current snapshot of active operational alerts enriched with channel types.
+// Alerts returns the current snapshot of enabled active operational alerts enriched with channel types.
 func (s *Service) Alerts(ctx context.Context) (model.NotificationAlertsSnapshot, error) {
 	rows, err := s.store.ListNotificationStates(ctx)
 	if err != nil {
 		return model.NotificationAlertsSnapshot{}, err
 	}
+	alertCfg := s.effectiveAlertConfig(ctx)
 	items := make([]model.NotificationAlert, 0, len(rows))
 	channelTypes := map[string]string{}
 	unacked := 0
 	for _, st := range rows {
+		if !alertCfg.KindEnabled(st.Kind) {
+			continue
+		}
 		if st.AcknowledgedAt == nil {
 			unacked++
 		}
@@ -465,7 +547,7 @@ func (s *Service) Alerts(ctx context.Context) (model.NotificationAlertsSnapshot,
 }
 
 // Ack sets or clears acknowledged_at on an active operational alert.
-// Acknowledging stops 6h/24h repeat reminders; unacknowledging resumes on the next due sweep.
+// Acknowledging stops repeat reminders; unacknowledging resumes on the next due sweep when repeat reminders are enabled.
 func (s *Service) Ack(ctx context.Context, dedupKey string, acknowledged bool) (model.NotificationAlert, error) {
 	key := strings.TrimSpace(dedupKey)
 	if key == "" {
@@ -490,10 +572,11 @@ func (s *Service) Ack(ctx context.Context, dedupKey string, acknowledged bool) (
 	return alert, nil
 }
 
-// AckAll marks every currently unacknowledged operational alert as acknowledged.
+// AckAll marks every currently unacknowledged enabled operational alert as acknowledged.
 func (s *Service) AckAll(ctx context.Context) (int64, error) {
+	alertCfg := s.effectiveAlertConfig(ctx)
 	now := s.now()
-	count, err := s.store.AckAllNotificationStates(ctx, now)
+	count, err := s.store.AckAllNotificationStates(ctx, now, alertCfg.DisabledKinds()...)
 	if err != nil {
 		return 0, err
 	}
@@ -513,6 +596,9 @@ func (s *Service) Clear(ctx context.Context, dedupKey string) (bool, error) {
 	if strings.HasPrefix(key, "ops:outbox_failed:") {
 		s.outboxFlushMu.Lock()
 		defer s.outboxFlushMu.Unlock()
+	} else if strings.HasPrefix(key, "ops:automation_failures:") {
+		s.rulesMu.Lock()
+		defer s.rulesMu.Unlock()
 	}
 	st, err := s.store.NotificationState(ctx, key)
 	if err != nil {

@@ -1,6 +1,6 @@
 import { Label as LabelPrimitive, Switch as SwitchPrimitive, Checkbox as CheckboxPrimitive } from "radix-ui";
 import { Check, ChevronRight } from "lucide-react";
-import { useId, type ComponentProps, type ReactNode } from "react";
+import { useId, type ComponentProps, type ReactNode, type Ref } from "react";
 import { cn } from "@/lib/utils";
 
 const field =
@@ -131,6 +131,8 @@ export function FormSection({
   action,
   divided = true,
   className,
+  headingRef,
+  headingTabIndex,
   children,
 }: {
   title?: ReactNode;
@@ -138,6 +140,8 @@ export function FormSection({
   action?: ReactNode;
   divided?: boolean;
   className?: string;
+  headingRef?: Ref<HTMLHeadingElement>;
+  headingTabIndex?: number;
   children: ReactNode;
 }) {
   return (
@@ -151,7 +155,15 @@ export function FormSection({
       {(title || description || action) && (
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="grid min-w-0 gap-1">
-            {title && <h3 className="text-sm font-semibold text-foreground">{title}</h3>}
+            {title && (
+              <h3
+                ref={headingRef}
+                tabIndex={headingTabIndex}
+                className="text-sm font-semibold text-foreground outline-none"
+              >
+                {title}
+              </h3>
+            )}
             {description && <p className="text-xs text-muted-foreground">{description}</p>}
           </div>
           {action && <div className="shrink-0">{action}</div>}

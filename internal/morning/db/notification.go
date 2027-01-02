@@ -298,16 +298,20 @@ func (s *Store) UpdateNotificationStateAck(ctx context.Context, dedupKey string,
 	return updated, err
 }
 
-// AckAllNotificationStates marks all currently unacknowledged alerts as acknowledged.
-func (s *Store) AckAllNotificationStates(ctx context.Context, acknowledgedAt time.Time) (int64, error) {
+// AckAllNotificationStates marks all currently unacknowledged alerts as acknowledged,
+// excluding any alert kinds listed in excludeKinds.
+func (s *Store) AckAllNotificationStates(ctx context.Context, acknowledgedAt time.Time, excludeKinds ...string) (int64, error) {
 	ts := sqltype.NormalizeTime(acknowledgedAt)
-	res := s.handle.Write().WithContext(ctx).
+	q := s.handle.Write().WithContext(ctx).
 		Model(&model.NotificationState{}).
-		Where("acknowledged_at IS NULL").
-		Updates(map[string]any{
-			"acknowledged_at": ts,
-			"updated_at":      ts,
-		})
+		Where("acknowledged_at IS NULL")
+	if len(excludeKinds) > 0 {
+		q = q.Where("kind NOT IN ?", excludeKinds)
+	}
+	res := q.Updates(map[string]any{
+		"acknowledged_at": ts,
+		"updated_at":      ts,
+	})
 	return res.RowsAffected, res.Error
 }
 

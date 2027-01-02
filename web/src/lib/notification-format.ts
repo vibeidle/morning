@@ -183,10 +183,14 @@ export function actionLabelForAlert(kind?: string): string {
   }
 }
 
-export function clearTipForAlert(kind?: string): string {
+export function clearTipForAlert(kind?: string, automationThreshold = 3): string {
   switch (kind) {
-    case "automation_failures":
-      return nt("alertClearTipAutomation");
+    case "automation_failures": {
+      const count = Math.max(1, Math.trunc(automationThreshold || 3));
+      return count === 1
+        ? nt("alertClearTipAutomationOne")
+        : formatMessage(nt("alertClearTipAutomation"), { count });
+    }
     case "outbox_failed":
       return nt("alertClearTipOutbox");
     case "webhook_drop":

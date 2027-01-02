@@ -147,7 +147,7 @@ describe("AdminNotificationsPage (B2 v2.0)", () => {
 
     const footer = container.querySelector("[data-settings-sticky-footer]")!;
     expect(footer.textContent).not.toContain("·");
-    expect(footer.textContent).not.toContain("有未保存的更改");
+    expect(footer.textContent).not.toContain("未保存的更改");
   });
 
   it("supports collapsing sections while preserving values, shows all-sources-off hint, disables Send test when dirty, and validates IM primary", async () => {
@@ -166,7 +166,7 @@ describe("AdminNotificationsPage (B2 v2.0)", () => {
 
     fireEvent.click(screen.getByRole("switch", { name: "IM 通知" }));
     expect(screen.getAllByText("保存后可发送测试").length).toBeGreaterThan(0);
-    expect(screen.getByText("有未保存的更改")).toBeTruthy();
+    expect(screen.getByText("未保存的更改")).toBeTruthy();
     for (const btn of screen.getAllByRole("button", { name: /发送测试/ })) {
       expect((btn as HTMLButtonElement).disabled).toBe(true);
     }
@@ -175,7 +175,7 @@ describe("AdminNotificationsPage (B2 v2.0)", () => {
     expect(await screen.findByText("请选择主提醒会话")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
-    expect(screen.queryByText("有未保存的更改")).toBeNull();
+    expect(screen.queryByText("未保存的更改")).toBeNull();
     expect(screen.getByRole("switch", { name: "IM 通知" }).getAttribute("aria-checked")).toBe("false");
   });
 
@@ -450,7 +450,7 @@ describe("AdminNotificationsPage (B2 v2.0)", () => {
 
     const silentSwitch = await screen.findByRole("switch", { name: "静音通知" });
     fireEvent.click(silentSwitch);
-    expect(screen.getByText("有未保存的更改")).toBeTruthy();
+    expect(screen.getByText("未保存的更改")).toBeTruthy();
 
     failConfig = true;
     await queryClient.refetchQueries({ queryKey: ["notifications", "config"] });
@@ -460,7 +460,7 @@ describe("AdminNotificationsPage (B2 v2.0)", () => {
     );
     expect(container.querySelector("form")).not.toBeNull();
     expect(screen.getByRole("switch", { name: "静音通知" }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText("有未保存的更改")).toBeTruthy();
+    expect(screen.getByText("未保存的更改")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("link", { name: /管理 Webhook/ }));
     expect(await screen.findByText("放弃未保存的更改？")).toBeTruthy();
